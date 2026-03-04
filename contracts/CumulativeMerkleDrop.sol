@@ -2,23 +2,21 @@
 
 pragma solidity 0.8.23;
 
-import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
-import { SafeERC20, IERC20 } from "@1inch/solidity-utils/contracts/libraries/SafeERC20.sol";
-// import "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
-
+import { Ownable2Step, Ownable } from "@openzeppelin/contracts/access/Ownable2Step.sol";
+import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import { ICumulativeMerkleDrop } from "./interfaces/ICumulativeMerkleDrop.sol";
 
 /**
  * @title CumulativeMerkleDrop
- * @author 1inch Network
+ * @author Sway (adapted from 1inch Network)
  * @notice A contract for distributing tokens via Merkle tree proofs with cumulative claim amounts
  * @dev This contract allows users to claim tokens based on a Merkle tree where each leaf contains
  * the cumulative amount a user can claim. This design allows for multiple distributions without
  * requiring users to claim from each one separately.
  */
-contract CumulativeMerkleDrop is Ownable, ICumulativeMerkleDrop {
+contract CumulativeMerkleDrop is Ownable2Step, ICumulativeMerkleDrop {
     using SafeERC20 for IERC20;
-    // using MerkleProof for bytes32[];
 
     /// @notice The ERC20 token being distributed
     address public immutable override token; // solhint-disable-line immutable-vars-naming
@@ -26,6 +24,9 @@ contract CumulativeMerkleDrop is Ownable, ICumulativeMerkleDrop {
 
     /// @notice The current Merkle root for the distribution
     bytes32 public override merkleRoot;
+
+    /// @notice The total amount distributed across all merkle root updates
+    uint256 public override totalDistributed;
     
     /// @notice Mapping of addresses to their cumulative claimed amounts
     mapping(address => uint256) public cumulativeClaimed;
@@ -33,8 +34,10 @@ contract CumulativeMerkleDrop is Ownable, ICumulativeMerkleDrop {
     /**
      * @notice Constructs the CumulativeMerkleDrop contract
      * @param token_ The address of the ERC20 token to be distributed
+     * @param _owner The address of the owner of the contract
      */
-    constructor(address token_) Ownable(msg.sender) {
+    constructor(address token_, address _owner) Ownable(_owner) {
+        if (token_ == address(0)) revert InvalidToken();
         token = token_;
     }
 
@@ -42,10 +45,14 @@ contract CumulativeMerkleDrop is Ownable, ICumulativeMerkleDrop {
      * @notice Updates the Merkle root for the distribution
      * @dev Only callable by the contract owner
      * @param merkleRoot_ The new Merkle root to set
+     * @param newTotalDistributed The new total distributed amount (must be >= current)
      */
-    function setMerkleRoot(bytes32 merkleRoot_) external override onlyOwner {
-        emit MerkelRootUpdated(merkleRoot, merkleRoot_);
+    function setMerkleRoot(bytes32 merkleRoot_, uint256 newTotalDistributed) external override onlyOwner {
+        if (merkleRoot_ == bytes32(0)) revert InvalidMerkleRoot();
+        if (newTotalDistributed < totalDistributed) revert DistributionCannotDecrease();
+        emit MerkleRootUpdated(merkleRoot, merkleRoot_, newTotalDistributed);
         merkleRoot = merkleRoot_;
+        totalDistributed = newTotalDistributed;
     }
 
     /**
@@ -65,7 +72,7 @@ contract CumulativeMerkleDrop is Ownable, ICumulativeMerkleDrop {
         if (merkleRoot != expectedMerkleRoot) revert MerkleRootWasUpdated();
 
         // Verify the merkle proof
-        bytes32 leaf = keccak256(abi.encodePacked(account, cumulativeAmount));
+        bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(account, cumulativeAmount))));
         if (!_verifyAsm(merkleProof, expectedMerkleRoot, leaf)) revert InvalidProof();
 
         // Mark it claimed
@@ -75,16 +82,11 @@ contract CumulativeMerkleDrop is Ownable, ICumulativeMerkleDrop {
         cumulativeClaimed[account] = cumulativeAmount;
 
         // Send the token
-        unchecked {
-            uint256 amount = cumulativeAmount - preclaimed;
-            IERC20(token).safeTransfer(account, amount);
-            emit Claimed(account, amount);
-        }
+        uint256 amount;
+        unchecked { amount = cumulativeAmount - preclaimed; }
+        IERC20(token).safeTransfer(account, amount);
+        emit Claimed(account, amount);
     }
-
-    // function verify(bytes32[] calldata merkleProof, bytes32 root, bytes32 leaf) public pure returns (bool) {
-    //     return merkleProof.verify(root, leaf);
-    // }
 
     /**
      * @notice Verifies a Merkle proof using assembly for gas optimization

@@ -1,0 +1,129 @@
+name: Slack PR Notifications
+permissions: {}
+
+on:
+  pull_request:
+    types: [opened, ready_for_review, closed]
+
+jobs:
+  notify:
+    name: Notify Slack
+    runs-on: ubuntu-latest
+    if: >-
+      (github.event.action == 'opened' && github.event.pull_request.draft == false) ||
+      github.event.action == 'ready_for_review' ||
+      (github.event.action == 'closed' && github.event.pull_request.merged == true)
+    steps:
+      - name: Build Slack payload
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const isMerged = context.payload.action === 'closed' && pr.merged;
+            const repo = context.repo.repo;
+
+            // Event header
+            const emoji = isMerged ? ':large_purple_circle:' : ':large_green_circle:';
+            const eventLabel = isMerged ? 'PR Merged' : 'PR Ready for Review';
+
+            // Sanitize PR body: strip markdown images, HTML tags, truncate
+            let description = '';
+            if (pr.body) {
+              description = pr.body
+                .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+                .replace(/<[^>]*>/g, '')
+                .trim();
+              if (description.length > 300) {
+                description = description.substring(0, 297) + '...';
+              }
+            }
+
+            // Build blocks
+            const blocks = [];
+
+            // Header
+            blocks.push({
+              type: 'section',
+              text: {
+                type: 'mrkdwn',
+                text: `${emoji} *${eventLabel}*`
+              }
+            });
+
+            // PR title with link
+            blocks.push({
+              type: 'section',
+              text: {
+                type: 'mrkdwn',
+                text: `<${pr.html_url}|#${pr.number}: ${pr.title}>`
+              }
+            });
+
+            // Author and repo context
+            const targetBranch = isMerged ? ` → \`${pr.base.ref}\`` : '';
+            blocks.push({
+              type: 'context',
+              elements: [{
+                type: 'mrkdwn',
+                text: `by *${pr.user.login}* in ${repo}${targetBranch}`
+              }]
+            });
+
+            // Description (if non-empty)
+            if (description) {
+              blocks.push({
+                type: 'section',
+                text: {
+                  type: 'mrkdwn',
+                  text: description
+                }
+              });
+            }
+
+            // Reviewers and labels (only if present)
+            const fields = [];
+            if (pr.requested_reviewers && pr.requested_reviewers.length > 0) {
+              fields.push({
+                type: 'mrkdwn',
+                text: `*Reviewers*\n${pr.requested_reviewers.map(r => r.login).join(', ')}`
+              });
+            }
+            if (pr.labels && pr.labels.length > 0) {
+              fields.push({
+                type: 'mrkdwn',
+                text: `*Labels*\n${pr.labels.map(l => l.name).join(', ')}`
+              });
+            }
+            if (fields.length > 0) {
+              blocks.push({
+                type: 'section',
+                fields: fields
+              });
+            }
+
+            // Diff stats
+            blocks.push({
+              type: 'section',
+              text: {
+                type: 'mrkdwn',
+                text: `*Changes*\n+${pr.additions} -${pr.deletions} in ${pr.changed_files} file${pr.changed_files === 1 ? '' : 's'}`
+              }
+            });
+
+            // Assemble payload with top-level blocks
+            const payload = {
+              text: `${eventLabel}: #${pr.number} ${pr.title} (${repo})`,
+              blocks: blocks
+            };
+
+            const fs = require('fs');
+            fs.writeFileSync('/tmp/slack-payload.json', JSON.stringify(payload, null, 2));
+            console.log('Slack payload written to /tmp/slack-payload.json');
+            console.log(JSON.stringify(payload, null, 2));
+
+      - name: Send to Slack
+        uses: slackapi/slack-github-action@v2
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload-file-path: /tmp/slack-payload.json

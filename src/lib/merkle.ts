@@ -1,62 +1,25 @@
-import { MerkleTree } from 'merkletreejs';
-import keccak256 from 'keccak256';
-import { MerkleDropData } from '../types';
+import { StandardMerkleTree } from '@openzeppelin/merkle-tree';
 
-/**
- * Keccak256 hash truncated to 128 bits (16 bytes)
- */
-export function keccak128 (input: string | Buffer): Buffer {
-    return keccak256(input).slice(0, 16);
+export function createMerkleDrop (addresses: string[], amounts: bigint[]): { root: string; proofs: string[][] } {
+    if (addresses.length === 0) throw new Error('Empty distribution');
+    if (addresses.length !== amounts.length) throw new Error('Addresses/amounts length mismatch');
+    const values: [string, bigint][] = addresses.map((addr, i) => {
+        const amount = amounts[i];
+        if (amount === undefined) throw new Error(`Missing amount at index ${i}`);
+        return [addr, amount];
+    });
+    const tree = StandardMerkleTree.of(values, ['address', 'uint256']);
+    const root = tree.root;
+    const proofs = values.map((_, i) => tree.getProof(i));
+    return { root, proofs };
 }
 
-/**
- * Create a merkle drop from wallets and amounts
- */
-export function createMerkleDrop (wallets: string[], amounts: bigint[]): MerkleDropData {
-    // Create elements by concatenating wallet address and amount (padded to 64 hex chars)
-    const elements = wallets.map((wallet, i) =>
-        wallet + amounts[i].toString(16).padStart(64, '0'),
-    );
-
-    // Create leaves by hashing elements
-    const leaves = elements.map(element =>
-        MerkleTree.bufferToHex(keccak128(element)),
-    );
-
-    // Create merkle tree
-    const tree = new MerkleTree(leaves, keccak128, { sortPairs: true });
-  
-    // Get root and proofs
-    const root = tree.getHexRoot();
-    const proofs = leaves.map(leaf => tree.getProof(leaf));
-
-    return {
-        elements,
-        leaves,
-        root,
-        proofs,
-    };
+export function verifyMerkleProof (root: string, leafEncoding: ['address', 'uint256'], leaf: [string, bigint], proof: string[]): boolean {
+    return StandardMerkleTree.verify(root, leafEncoding, leaf, proof);
 }
 
-/**
- * Verify a merkle proof
- */
-export function verifyMerkleProof (
-    wallet: string,
-    amount: bigint,
-    proof: Buffer[],
-    root: string,
-): boolean {
-    const tree = new MerkleTree([], keccak128, { sortPairs: true });
-    const element = wallet + amount.toString(16).padStart(64, '0');
-    const leaf = MerkleTree.bufferToHex(keccak128(element));
-  
-    return tree.verify(proof, leaf, root);
-}
-
-/**
- * Calculate the height of a merkle tree given the number of leaves
- */
 export function calculateMerkleHeight (leafCount: number): number {
+    if (leafCount <= 0) throw new Error('leafCount must be positive');
+    if (leafCount === 1) return 0;
     return Math.ceil(Math.log2(leafCount));
 }

@@ -2,18 +2,9 @@ import '@nomicfoundation/hardhat-chai-matchers';
 import { loadFixture } from '@nomicfoundation/hardhat-network-helpers';
 import { expect } from '@1inch/solidity-utils';
 import { Contract, Signer } from 'ethers';
+import { TestMerkleDropData } from '../../fixtures/test-data';
 const hre = require('hardhat');
 const { ethers } = hre;
-
-
-interface MerkleDropData {
-    hashedElements: string[];
-    leaves: string[];
-    root: string;
-    proofs: string[][];
-    wallets: Signer[];
-    salts?: string[];
-}
 
 interface MerkleDropBehaviorConfig {
     walletsCount: number;
@@ -24,10 +15,8 @@ interface MerkleDropBehaviorConfig {
             drop: Contract,
             allWallets: Signer[],
             params: { amounts: bigint[]; deposit: bigint }
-        ) => Promise<MerkleDropData>;
-        findSortedIndex: (self: MerkleDropData, i: number) => number;
+        ) => Promise<TestMerkleDropData>;
     };
-    is128version?: boolean;
     makeDropParams: {
         amounts: bigint[];
         deposit: bigint;
@@ -37,11 +26,10 @@ interface MerkleDropBehaviorConfig {
 export function shouldBehaveLikeMerkleDropFor4WalletsWithBalances1234 ({
     walletsCount,
     initContracts,
-    functions: { makeDrop, findSortedIndex },
-    is128version = false,
+    functions: { makeDrop },
     makeDropParams,
 }: MerkleDropBehaviorConfig) {
-    describe('Single drop for wallets', async function () {
+    describe('Single drop for wallets', function () {
         async function deployContractsFixture () {
             const wallets = await ethers.getSigners();
 
@@ -65,9 +53,7 @@ export function shouldBehaveLikeMerkleDropFor4WalletsWithBalances1234 ({
                     const walletAddress = await params.wallets[i].getAddress();
 
                     await expect(
-                        is128version
-                            ? await drop.claim(params.salts![i], await params.wallets[i].getAddress(), i + 1, params.root, params.proofs[findSortedIndex(params, i)])
-                            : await drop.claim(await params.wallets[i].getAddress(), i + 1, params.root, params.proofs[findSortedIndex(params, i)]),
+                        await drop.claim(await params.wallets[i].getAddress(), i + 1, params.root, params.proofs[i]),
                     ).to.emit(drop, 'Claimed').withArgs(walletAddress, `${i + 1}`);
                 });
 
@@ -77,16 +63,10 @@ export function shouldBehaveLikeMerkleDropFor4WalletsWithBalances1234 ({
                         other: { params },
                     } = await loadFixture(deployContractsFixture);
 
-                    if (is128version) {
-                        await drop.claim(params.salts![i], await params.wallets[i].getAddress(), i + 1, params.root, params.proofs[findSortedIndex(params, i)]);
-                    } else {
-                        await drop.claim(await params.wallets[i].getAddress(), i + 1, params.root, params.proofs[findSortedIndex(params, i)]);
-                    }
+                    await drop.claim(await params.wallets[i].getAddress(), i + 1, params.root, params.proofs[i]);
 
                     await expect(
-                        is128version
-                            ? drop.claim(params.salts![i], await params.wallets[i].getAddress(), i + 1, params.root, params.proofs[findSortedIndex(params, i)])
-                            : drop.claim(await params.wallets[i].getAddress(), i + 1, params.root, params.proofs[findSortedIndex(params, i)]),
+                        drop.claim(await params.wallets[i].getAddress(), i + 1, params.root, params.proofs[i]),
                     ).to.be.revertedWithCustomError(drop, 'NothingToClaim');
                 });
             });

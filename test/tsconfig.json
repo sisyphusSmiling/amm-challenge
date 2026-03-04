@@ -3,7 +3,7 @@
   "compilerOptions": {
     "rootDir": "../",
     "outDir": "../dist-test",
-    "types": ["node", "chai", "sinon", "hardhat", "ethers"]
+    "types": ["node", "chai", "hardhat", "ethers"]
   },
   "include": [
     "../src/**/*",

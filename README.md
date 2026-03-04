@@ -1,405 +1,168 @@
-<div align="center">
-    <img src="https://github.com/1inch/farming/blob/master/.github/1inch_github_w.svg#gh-light-mode-only">
-    <img src="https://github.com/1inch/farming/blob/master/.github/1inch_github_b.svg#gh-dark-mode-only">
-</div>
-
 # Merkle Distribution
 
-[![Build Status](https://github.com/1inch/merkle-distribution/actions/workflows/test.yml/badge.svg)](https://github.com/1inch/merkle-distribution/actions)
-[![Coverage Status](https://codecov.io/gh/1inch/merkle-distribution/branch/master/graph/badge.svg?token=4AY5FRY8HN)](https://codecov.io/gh/1inch/merkle-distribution)
+[![Build Status](https://github.com/Manifest-Global-Inc/merkle-distribution/actions/workflows/test.yml/badge.svg)](https://github.com/Manifest-Global-Inc/merkle-distribution/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-A comprehensive set of smart contracts and tools for gas-efficient merkle tree token distributions. This project provides multiple distribution mechanisms including cumulative merkle drops and signature-based QR code distributions.
-
-## Table of Contents
-
-- [Overview](#overview)
-- [Features](#features)
-- [Installation](#installation)
-- [Contract Types](#contract-types)
-- [Usage](#usage)
-  - [QR Code Generation](#qr-code-generation)
-  - [Contract Deployment](#contract-deployment)
-  - [Link Verification](#link-verification)
-  - [Complete Drop Workflow](#complete-drop-workflow)
-- [Development](#development)
-- [Testing](#testing)
-- [Security](#security)
-- [License](#license)
+Gas-efficient cumulative merkle tree token distributions using the `sway-merkle-tree-v1` format. Built on OpenZeppelin's `StandardMerkleTree` with double-hash leaf encoding.
 
 ## Overview
 
-The Merkle Distribution project provides efficient mechanisms for distributing tokens to multiple recipients using merkle trees. It supports two main distribution types:
-
-1. **Cumulative Merkle Drops**: Sequential drops where each new merkle root contains cumulative balances
-2. **Signature-Based Drops**: MEV-resistant distributions using private key signatures for claim verification
+The Merkle Distribution project provides an efficient mechanism for distributing tokens to multiple recipients using cumulative merkle trees. Each new merkle root replaces the previous one and contains cumulative balances, preventing double-claiming across epochs.
 
 ## Features
 
-- 🌳 **Gas-efficient merkle tree implementation** - Optimized for minimal gas consumption
-- 🔐 **MEV-resistant signature-based claims** - Prevents front-running attacks
-- 📱 **QR code generation** - Easy distribution via QR codes
-- 🔗 **Claim link generation** - Direct URLs for claiming tokens
-- ✅ **Comprehensive verification tools** - Validate claims before and after deployment
-- 📦 **Batch processing** - Handle thousands of recipients efficiently
-- 🚀 **Multi-chain support** - Deploy on Ethereum, BSC, Base, and other EVM chains
+- Cumulative merkle drops with updateable roots and monotonic distribution tracking
+- `sway-merkle-tree-v1` JSON format for portable tree serialization
+- 8-rule validation suite: root integrity, proof coverage/validity, leaf count, distribution total, address format, amount format, cross-epoch monotonicity
+- CLI for tree generation and validation
+- Multi-chain support: Base, Base Sepolia, Hardhat
 
 ## Installation
 
 ```bash
-# Clone the repository
-git clone https://github.com/1inch/merkle-distribution.git
-cd merkle-distribution
-
-# Install dependencies
 yarn install
-
-# Compile contracts
-yarn build
+npx hardhat compile
 ```
 
-## Contract Types
+## Contract: CumulativeMerkleDrop
 
-### 1. Cumulative Merkle Drop
+Each new merkle tree root replaces the previous one and contains cumulative balances. Uses `Ownable2Step` for safe ownership transfer and tracks `totalDistributed` to prevent decreasing distributions.
 
-Each new merkle tree root replaces the previous one and contains cumulative balances of all participants. This allows for multiple distribution rounds while preventing double-claiming.
+Key methods:
+- `setMerkleRoot(bytes32 merkleRoot_, uint256 newTotalDistributed)` -- owner sets new root
+- `claim(address account, uint256 cumulativeAmount, bytes32 expectedMerkleRoot, bytes32[] calldata merkleProof)` -- recipients claim tokens
 
-**Key features:**
-- Updateable merkle root
-- Cumulative balance tracking
-- Owner-controlled root updates
+## CLI Usage
 
-### 2. Signature-Based Merkle Drop (SignatureMerkleDrop128)
-
-Uses private key signatures to secure claim links, preventing MEV bots from stealing transactions. Each claim requires a valid signature from the corresponding private key in the merkle tree.
-
-**Key features:**
-- 128-bit merkle tree optimization
-- Private key signature verification
-- MEV-resistant claiming mechanism
-- Fixed tree depth for gas optimization
-
-## Usage
-
-### QR Code Generation
-
-Generate QR codes for token distribution:
+### Generate a tree
 
 ```bash
-yarn qr:create <version> -a <amounts> -n <quantities>
+yarn generate <input-file> [-o output.json]
 ```
 
-**Parameters:**
-- `version`: Drop version identifier
-- `-a, --amounts`: Comma-separated token amounts (in tokens, not wei)
-- `-n, --numbers`: Comma-separated quantities for each amount tier
-
-**Example:**
-```bash
-# Generate:
-# - 100 QR codes with 5 tokens each
-# - 50 QR codes with 10 tokens each  
-# - 20 QR codes with 20 tokens each
-yarn qr:create 1 -a 5,10,20 -n 100,50,20
-```
-
-**Additional options:**
-- `-t, --testcodes`: Test codes in format "count,amount" (default: "10,1")
-- `-c, --cleanup`: Clean directories before generation
-- `-z, --zip`: Create zip archives of generated QR codes
-- `-b, --chainid`: Target chain ID (default: 1)
-
-### Contract Deployment
-
-Deploy a merkle drop contract with a pre-computed merkle root:
+Input file can be JSON (array of `{address, cumulativeAmount}`) or CSV (header row + `address,amount` rows).
 
 ```bash
-yarn deploy:qr <network> --v <version> --r <root> --h <height>
+# From JSON
+yarn generate distributions/epoch-1.json -o tree.json
+
+# From CSV
+yarn generate distributions/epoch-1.csv -o tree.json
 ```
 
-**Parameters:**
-- `--v`: Deployment version number
-- `--r`: Merkle root (hex string)
-- `--h`: Merkle tree height
-
-**Example:**
-```bash
-# Deploy on mainnet
-yarn deploy:qr --v 35 --r 0xc8f9f70ceaa4d05d893e74c933eed42b --h 9
-
-# Deploy on Base network
-yarn deploy:qr --v 42 --r 0xabcdef1234567890 --h 10
-```
-
-### Link Verification
-
-#### Verify Individual Link
-
-Verify a single claim link against a merkle root:
+### Validate a tree
 
 ```bash
-yarn lk:check -x -u <url> -r <root> [-b <chainid>]
+yarn validate <tree.json> [--previous <previous-tree.json>]
 ```
 
-**Example:**
-```bash
-yarn lk:check -x -u "https://drop.1inch.io/#/r1/..." -r 0xabcdef... -b 1
-```
-
-#### Verify All Links for Deployed Contract
-
-Verify all generated links against a deployed merkle drop contract:
+Runs all 8 validation rules. Pass `--previous` to check cross-epoch monotonicity.
 
 ```bash
-yarn verify:links <network> --v <version>
+yarn validate tree.json --previous previous-tree.json
 ```
 
-**Parameters:**
-- `network`: Target network (mainnet, base, bsc, etc.)
-- `--v`: Deployment version number
+## Hardhat Tasks
 
-This command will:
-1. Read the deployment file for the specified version
-2. Load all links from `generated-data/{version}-qr-links.json`
-3. Verify each link against the deployed contract
-4. Display progress with colored indicators (green ■ for valid, red ■ for invalid)
-5. Report verification statistics
-
-**Example:**
-```bash
-# Verify links for version 61 on Base network
-yarn verify:links base --v 61
-
-# Verify links for version 42 on mainnet
-yarn verify:links mainnet --v 42
-```
-
-**Requirements:**
-- Deployment file must exist: `deployments/{network}/MerkleDrop128-{version}.json`
-- Link files must exist: `generated-data/{version}-qr-links.json`
-- Network must have RPC access configured
-
-### Complete Drop Workflow
-
-Execute a complete merkle drop deployment (generation + deployment + verification):
+### Deploy
 
 ```bash
-yarn drop <network> --v <version> --a <amounts> --n <counts> [--debug]
+yarn deploy <network>
 ```
 
-This command will:
-1. Generate claim links with specified amounts
-2. Create merkle tree from generated data
-3. Deploy the merkle drop contract
-4. Verify all generated links
-
-**Example:**
-```bash
-# Deploy on Base with 3 tiers
-yarn drop base --v 53 --a 100,250,500 --n 50,30,20
-
-# Test without deployment
-yarn drop hardhat --v 54 --a 10,20 --n 5,5 --debug
-```
-
-### Administrative Commands
-
-#### Statistics Collection
-
-Collect and display on-chain statistics for deployed merkle drops:
+### Set merkle root from tree.json
 
 ```bash
-yarn stat <network> --v <version>
+npx hardhat set-root --network <network> --tree <path-to-tree.json> --v <version>
 ```
 
-**Parameters:**
-- `network`: Target network (mainnet, base, bsc, etc.)
-- `--v`: Deployment version number
-
-This command will:
-1. Connect to the deployed merkle drop contract
-2. Scan blockchain events from deployment to current block
-3. Collect claim statistics and funding information
-4. Display comprehensive statistics including:
-   - Total number of claims
-   - Total amount claimed
-   - Contract funding status
-   - Remaining balance
-
-**Example:**
-```bash
-# Get statistics for version 61 on Base network
-yarn stat base --v 61
-
-# Get statistics for version 42 on mainnet
-yarn stat mainnet --v 42
-```
-
-#### Token Rescue
-
-Rescue (withdraw) remaining tokens from a deployed merkle drop contract:
+### Verify deployment on Etherscan
 
 ```bash
-yarn rescue <network> --v <version>
+npx hardhat verify-deployment --network <network> --v <version>
 ```
-
-**Parameters:**
-- `network`: Target network (mainnet, base, bsc, etc.)
-- `--v`: Deployment version number
-
-**Important Notes:**
-- **Only the contract owner** (original deployer) can execute this command
-- Used to recover unclaimed tokens after a distribution period ends
-- The command will verify ownership before attempting rescue
-- All remaining tokens will be transferred to the owner's address
-
-This command will:
-1. Verify that you are the contract owner
-2. Check the current token balance in the contract
-3. Execute the rescue transaction to withdraw all remaining tokens
-4. Display transaction details and final balances
-
-**Example:**
-```bash
-# Rescue tokens from version 61 on Base network
-yarn rescue base --v 61
-
-# Rescue tokens from version 42 on mainnet
-yarn rescue mainnet --v 42
-```
-
-**Security Considerations:**
-- The rescue function is protected by ownership checks
-- Only execute after the distribution period is complete
-- Consider notifying recipients before rescuing unclaimed tokens
-- Transaction requires gas fees on the respective network
 
 ## Development
+
+### Requirements
+
+- Node.js >= 18.0.0
+- Yarn 1.x
+
+### CI Checks
+
+All PRs run four CI jobs that must pass before merge:
+
+- **lint** -- Solidity (solhint) and TypeScript (eslint)
+- **typecheck** -- `tsc --noEmit` with strict mode
+- **test** -- Hardhat test suite (contract + unit tests)
+- **coverage** -- Solidity coverage reported to Codecov
 
 ### Project Structure
 
 ```
 merkle-distribution/
-├── contracts/           # Solidity smart contracts
-│   ├── CumulativeMerkleDrop.sol
-│   ├── SignatureMerkleDrop128.sol
-│   └── interfaces/
-├── src/                 # TypeScript source code
-│   ├── cli/            # CLI tools
-│   ├── services/       # Core services
-│   ├── tasks/          # Hardhat tasks
-│   └── types/          # TypeScript types
-├── test/               # Test files
-│   ├── unit/           # Unit tests
-│   ├── integration/    # Integration tests
-│   └── e2e/            # End-to-end tests
-└── deploy/             # Deployment scripts
+  contracts/              # Solidity contracts
+    CumulativeMerkleDrop.sol
+    interfaces/
+  src/
+    cli/                  # CLI entry point
+    config/               # Chain configuration
+    lib/                  # Core libraries (merkle, tree, validate)
+    tasks/                # Hardhat task implementations
+    types/                # TypeScript types
+  test/
+    contracts/            # Contract tests + behaviors
+    unit/                 # Unit tests (lib, config)
+    fixtures/             # Test data
+  deploy/                 # Deployment scripts
 ```
 
-### Building
+### Testing
 
 ```bash
-# Compile contracts
-yarn build
-
-# Watch mode for development
-yarn build:watch
-
-# Clean build artifacts
-yarn clean
+yarn test               # All tests
+yarn test:contracts     # Contract tests only
+yarn test:unit          # Unit tests only
+yarn test:coverage      # Coverage report
 ```
 
 ### Linting
 
 ```bash
-# Run all linters
-yarn lint
-
-# Fix linting issues
-yarn lint:fix
-
-# Individual linters
-yarn lint:sol    # Solidity
-yarn lint:js     # JavaScript
-yarn lint:ts     # TypeScript
+yarn lint               # All linters
+yarn lint:fix           # Auto-fix
 ```
 
-## Testing
+## sway-merkle-tree-v1 Format
 
-### Run Tests
-
-```bash
-# Run all tests
-yarn test
-
-# Run specific test suites
-yarn test:unit          # Unit tests only
-yarn test:integration   # Integration tests only
-yarn test:e2e          # End-to-end tests only
-
-# Run with coverage
-yarn coverage
-yarn test:coverage      # NYC coverage for TypeScript tests
+```json
+{
+  "format": "sway-merkle-tree-v1",
+  "root": "0x...",
+  "totalDistributed": "1000000000000000000",
+  "leafCount": 3,
+  "proofs": [
+    {
+      "address": "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf",
+      "cumulativeAmount": "500000000000000000",
+      "proof": ["0x...", "0x..."]
+    }
+  ]
+}
 ```
-
-### Test Categories
-
-- **Unit Tests**: Test individual components and functions
-- **Integration Tests**: Test component interactions
-- **E2E Tests**: Test complete workflows including deployment
-
-## Security
-
-### Best Practices
-
-1. **Always verify merkle roots** before deployment
-2. **Test on testnets first** before mainnet deployment
-3. **Use signature-based drops** for public distributions to prevent MEV
-4. **Audit generated claim links** before distribution
-5. **Monitor contract events** for claim activity
-
-### Audits
-
-This codebase should be audited before production use. Key areas to review:
-- Merkle proof verification logic
-- Signature validation in SignatureMerkleDrop128
-- Access control in CumulativeMerkleDrop
-- Integer overflow/underflow protections
 
 ## Networks
 
-Supported networks (configured in hardhat.config.ts):
-- Ethereum Mainnet
-- BSC (Binance Smart Chain)
-- Base
-- Local Hardhat Network
-
-## Gas Optimization
-
-The contracts are optimized for gas efficiency:
-- SignatureMerkleDrop128 uses 128-bit arithmetic where possible
-- Fixed tree depth reduces proof verification costs
-- Bitmap tracking for claimed indices
-- Optimized compiler settings (1M runs)
-
-## Contributing
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
+- Base (8453)
+- Base Sepolia (84532)
+- Hardhat (31337)
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE.md](LICENSE.md) file for details.
+MIT -- see [LICENSE.md](LICENSE.md).
 
 ## Acknowledgments
 
-- Built by [1inch Network](https://1inch.io)
-- Uses OpenZeppelin contracts for security
-- Merkle tree implementation based on merkletreejs
-
-## Support
-
-For issues and feature requests, please use the [GitHub issue tracker](https://github.com/1inch/merkle-distribution/issues).
+- Forked from [1inch/merkle-distribution](https://github.com/1inch/merkle-distribution) and adapted for cumulative merkle drops with the `sway-merkle-tree-v1` format
+- Uses [OpenZeppelin Contracts](https://github.com/OpenZeppelin/openzeppelin-contracts) and [OpenZeppelin Merkle Tree](https://github.com/OpenZeppelin/merkle-tree)

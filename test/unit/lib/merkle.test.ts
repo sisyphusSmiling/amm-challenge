@@ -1,73 +1,60 @@
+import { expect } from 'chai';
 import {
-    keccak128,
     createMerkleDrop,
     verifyMerkleProof,
     calculateMerkleHeight,
 } from '../../../src/lib/merkle';
 import { testWallets, testAmounts } from '../../fixtures/test-data';
-const { expect } = require('@1inch/solidity-utils');
 
 describe('Merkle Library', () => {
-    describe('keccak128', () => {
-        it('should return 16 bytes hash', () => {
-            const input = 'test input';
-            const hash = keccak128(input);
-            expect(hash).to.be.instanceOf(Buffer);
-            expect(hash.length).to.equal(16);
-        });
-
-        it('should produce consistent hashes', () => {
-            const input = 'test input';
-            const hash1 = keccak128(input);
-            const hash2 = keccak128(input);
-            expect(hash1.toString('hex')).to.equal(hash2.toString('hex'));
-        });
-
-        it('should produce different hashes for different inputs', () => {
-            const hash1 = keccak128('input1');
-            const hash2 = keccak128('input2');
-            expect(hash1.toString('hex')).to.not.equal(hash2.toString('hex'));
-        });
-    });
-
     describe('createMerkleDrop', () => {
         it('should create merkle drop with correct structure', () => {
             const wallets = testWallets.map(w => w.address);
             const amounts = testAmounts;
-      
+
             const drop = createMerkleDrop(wallets, amounts);
-      
-            expect(drop).to.have.property('elements');
-            expect(drop).to.have.property('leaves');
+
             expect(drop).to.have.property('root');
             expect(drop).to.have.property('proofs');
-      
-            expect(drop.elements).to.have.lengthOf(wallets.length);
-            expect(drop.leaves).to.have.lengthOf(wallets.length);
+
             expect(drop.proofs).to.have.lengthOf(wallets.length);
+            expect(drop.root).to.be.a('string');
+            expect(drop.root).to.match(/^0x[0-9a-fA-F]{64}$/);
         });
 
-        it('should create valid merkle proofs', () => {
+        it('should create valid merkle proofs that verify round-trip', () => {
             const wallets = testWallets.map(w => w.address);
             const amounts = testAmounts;
-      
+
             const drop = createMerkleDrop(wallets, amounts);
-      
-            // Verify each proof
+
             for (let i = 0; i < wallets.length; i++) {
-                const proofBuffers = drop.proofs[i].map(p => p.data);
-                const isValid = verifyMerkleProof(wallets[i], amounts[i], proofBuffers, drop.root);
+                const isValid = verifyMerkleProof(
+                    drop.root,
+                    ['address', 'uint256'],
+                    [wallets[i], amounts[i]],
+                    drop.proofs[i],
+                );
                 expect(isValid).to.be.true;
             }
+        });
+
+        it('should throw on empty distribution', () => {
+            expect(() => createMerkleDrop([], [])).to.throw('Empty distribution');
+        });
+
+        it('should throw on length mismatch', () => {
+            const wallets = testWallets.map(w => w.address);
+            expect(() => createMerkleDrop(wallets, [1n])).to.throw('Addresses/amounts length mismatch');
         });
 
         it('should create deterministic merkle root', () => {
             const wallets = testWallets.map(w => w.address);
             const amounts = testAmounts;
-      
+
             const drop1 = createMerkleDrop(wallets, amounts);
             const drop2 = createMerkleDrop(wallets, amounts);
-      
+
             expect(drop1.root).to.equal(drop2.root);
         });
     });
@@ -77,22 +64,29 @@ describe('Merkle Library', () => {
             const wallets = testWallets.map(w => w.address);
             const amounts = testAmounts;
             const drop = createMerkleDrop(wallets, amounts);
-      
-            const proofBuffers = drop.proofs[0].map(p => p.data);
-            const isValid = verifyMerkleProof(wallets[0], amounts[0], proofBuffers, drop.root);
-      
+
+            const isValid = verifyMerkleProof(
+                drop.root,
+                ['address', 'uint256'],
+                [wallets[0], amounts[0]],
+                drop.proofs[0],
+            );
+
             expect(isValid).to.be.true;
         });
 
-        it('should reject invalid proof', () => {
+        it('should reject invalid proof (wrong wallet)', () => {
             const wallets = testWallets.map(w => w.address);
             const amounts = testAmounts;
             const drop = createMerkleDrop(wallets, amounts);
-      
-            // Use wrong wallet address
-            const proofBuffers = drop.proofs[0].map(p => p.data);
-            const isValid = verifyMerkleProof(wallets[1], amounts[0], proofBuffers, drop.root);
-      
+
+            const isValid = verifyMerkleProof(
+                drop.root,
+                ['address', 'uint256'],
+                [wallets[1], amounts[0]],
+                drop.proofs[0],
+            );
+
             expect(isValid).to.be.false;
         });
 
@@ -100,11 +94,14 @@ describe('Merkle Library', () => {
             const wallets = testWallets.map(w => w.address);
             const amounts = testAmounts;
             const drop = createMerkleDrop(wallets, amounts);
-      
-            // Use wrong amount
-            const proofBuffers = drop.proofs[0].map(p => p.data);
-            const isValid = verifyMerkleProof(wallets[0], amounts[1], proofBuffers, drop.root);
-      
+
+            const isValid = verifyMerkleProof(
+                drop.root,
+                ['address', 'uint256'],
+                [wallets[0], amounts[1]],
+                drop.proofs[0],
+            );
+
             expect(isValid).to.be.false;
         });
 
@@ -112,10 +109,15 @@ describe('Merkle Library', () => {
             const wallets = testWallets.map(w => w.address);
             const amounts = testAmounts;
             const drop = createMerkleDrop(wallets, amounts);
-      
-            const proofBuffers = drop.proofs[0].map(p => p.data);
-            const isValid = verifyMerkleProof(wallets[0], amounts[0], proofBuffers, '0xwrongroot');
-      
+
+            const wrongRoot = '0x' + '00'.repeat(32);
+            const isValid = verifyMerkleProof(
+                wrongRoot,
+                ['address', 'uint256'],
+                [wallets[0], amounts[0]],
+                drop.proofs[0],
+            );
+
             expect(isValid).to.be.false;
         });
     });
@@ -135,6 +137,14 @@ describe('Merkle Library', () => {
             expect(calculateMerkleHeight(7)).to.equal(3);
             expect(calculateMerkleHeight(9)).to.equal(4);
             expect(calculateMerkleHeight(15)).to.equal(4);
+        });
+
+        it('should throw on zero leafCount', () => {
+            expect(() => calculateMerkleHeight(0)).to.throw('leafCount must be positive');
+        });
+
+        it('should throw on negative leafCount', () => {
+            expect(() => calculateMerkleHeight(-1)).to.throw('leafCount must be positive');
         });
 
         it('should handle large numbers', () => {

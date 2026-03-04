@@ -1,21 +1,19 @@
 import { deployAndGetContract } from '@1inch/solidity-utils';
+import type { DeployFunction } from 'hardhat-deploy/types';
+import { getTokenAddress } from '../src/config';
 
-module.exports = async ({ deployments, getNamedAccounts }) => {
-    const hre = require('hardhat');
-    const { getChainId } = hre;
-    
+const func: DeployFunction = async ({ deployments, getNamedAccounts, getChainId }) => {
+    const chainId = parseInt(await getChainId());
     console.log('running deploy script');
-    console.log('network id ', await getChainId());
+    console.log('network id ', chainId);
 
     const { deployer } = await getNamedAccounts();
+    if (!deployer) throw new Error('deployer account not configured');
 
-    // Token address
-    // Must be replaced with real value
-    const args: string[] = ['token address'];
-    // Must be replaced with real value
-    const merkleRoot = 'merkle root';
-    const maxFeePerGas = 1e11;
-    const maxPriorityFeePerGas = 2e9;
+    const tokenAddress = getTokenAddress(chainId);
+    if (!tokenAddress) throw new Error(`No token address configured for chain ${chainId}`);
+
+    const args: string[] = [tokenAddress, deployer];
 
     const cumulativeMerkleDrop = await deployAndGetContract({
         contractName: 'CumulativeMerkleDrop',
@@ -24,17 +22,10 @@ module.exports = async ({ deployments, getNamedAccounts }) => {
         deployer,
     });
 
-    const txn = await cumulativeMerkleDrop.setMerkleRoot(
-        merkleRoot,
-        {
-            maxFeePerGas,
-            maxPriorityFeePerGas,
-        },
-    );
-    await txn.wait();
-
     console.log('CumulativeMerkleDrop deployed to:', await cumulativeMerkleDrop.getAddress());
 };
 
-module.exports.skip = async () => true;
-module.exports.tags = ['CumulativeMerkleDrop'];
+func.skip = async () => true;
+func.tags = ['CumulativeMerkleDrop'];
+
+module.exports = func;

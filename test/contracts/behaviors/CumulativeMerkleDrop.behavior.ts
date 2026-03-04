@@ -2,17 +2,9 @@ import '@nomicfoundation/hardhat-chai-matchers';
 import { loadFixture } from '@nomicfoundation/hardhat-network-helpers';
 import { expect } from '@1inch/solidity-utils';
 import { Contract, Signer } from 'ethers';
+import { TestMerkleDropData } from '../../fixtures/test-data';
 const hre = require('hardhat');
 const { ethers } = hre;
-
-interface MerkleDropData {
-    hashedElements: string[];
-    leaves: string[];
-    root: string;
-    proofs: string[][];
-    wallets: Signer[];
-    salts?: string[];
-}
 
 interface CumulativeMerkleDropBehaviorConfig {
     initContracts: () => Promise<{ token: Contract; drop: Contract }>;
@@ -22,14 +14,13 @@ interface CumulativeMerkleDropBehaviorConfig {
             drop: Contract,
             allWallets: Signer[],
             params: { amounts: bigint[]; deposit: bigint }
-        ) => Promise<MerkleDropData>;
+        ) => Promise<TestMerkleDropData>;
         makeSecondDrop: (
             token: Contract,
             drop: Contract,
             allWallets: Signer[],
             params: { amounts: bigint[]; deposit: bigint }
-        ) => Promise<MerkleDropData>;
-        findSortedIndex: (self: MerkleDropData, i: number) => number;
+        ) => Promise<TestMerkleDropData>;
     };
     makeFirstDropParams: {
         amounts: bigint[];
@@ -43,11 +34,11 @@ interface CumulativeMerkleDropBehaviorConfig {
 
 export function shouldBehaveLikeCumulativeMerkleDropFor4WalletsWithBalances1234 ({
     initContracts,
-    functions: { makeFirstDrop, makeSecondDrop, findSortedIndex },
+    functions: { makeFirstDrop, makeSecondDrop },
     makeFirstDropParams,
     makeSecondDropParams,
 }: CumulativeMerkleDropBehaviorConfig) {
-    describe('Double drop for wallets', async function () {
+    describe('Double drop for wallets', function () {
         async function deployContractsFixture () {
             const wallets = await ethers.getSigners();
 
@@ -71,20 +62,12 @@ export function shouldBehaveLikeCumulativeMerkleDropFor4WalletsWithBalances1234 
 
                     const walletAddress = await secondDropData.wallets[i].getAddress();
 
-                    const claimTx = secondDropData.salts
-                        ? drop.claim(
-                            secondDropData.salts[i],
-                            await secondDropData.wallets[i].getAddress(),
-                            makeSecondDropParams.amounts[i],
-                            secondDropData.root,
-                            secondDropData.proofs[findSortedIndex(secondDropData, i)],
-                        )
-                        : drop.claim(
-                            await secondDropData.wallets[i].getAddress(),
-                            makeSecondDropParams.amounts[i],
-                            secondDropData.root,
-                            secondDropData.proofs[findSortedIndex(secondDropData, i)],
-                        );
+                    const claimTx = drop.claim(
+                        await secondDropData.wallets[i].getAddress(),
+                        makeSecondDropParams.amounts[i],
+                        secondDropData.root,
+                        secondDropData.proofs[i],
+                    );
 
                     await expect(claimTx).to.emit(drop, 'Claimed').withArgs(walletAddress, makeSecondDropParams.amounts[i].toString());
                 });
@@ -95,37 +78,19 @@ export function shouldBehaveLikeCumulativeMerkleDropFor4WalletsWithBalances1234 
                         other: { firstDropData, secondDropData },
                     } = await loadFixture(deployContractsFixture);
 
-                    if (secondDropData.salts) {
-                        await drop.claim(
-                            secondDropData.salts[i],
-                            await secondDropData.wallets[i].getAddress(),
-                            makeSecondDropParams.amounts[i],
-                            secondDropData.root,
-                            secondDropData.proofs[findSortedIndex(secondDropData, i)],
-                        );
-                    } else {
-                        await drop.claim(
-                            await secondDropData.wallets[i].getAddress(),
-                            makeSecondDropParams.amounts[i],
-                            secondDropData.root,
-                            secondDropData.proofs[findSortedIndex(secondDropData, i)],
-                        );
-                    }
+                    await drop.claim(
+                        await secondDropData.wallets[i].getAddress(),
+                        makeSecondDropParams.amounts[i],
+                        secondDropData.root,
+                        secondDropData.proofs[i],
+                    );
 
-                    const claimTx = firstDropData.salts
-                        ? drop.claim(
-                            firstDropData.salts[i],
-                            await firstDropData.wallets[i].getAddress(),
-                            makeFirstDropParams.amounts[i],
-                            firstDropData.root,
-                            firstDropData.proofs[findSortedIndex(firstDropData, i)],
-                        )
-                        : drop.claim(
-                            await firstDropData.wallets[i].getAddress(),
-                            makeFirstDropParams.amounts[i],
-                            firstDropData.root,
-                            firstDropData.proofs[findSortedIndex(firstDropData, i)],
-                        );
+                    const claimTx = drop.claim(
+                        await firstDropData.wallets[i].getAddress(),
+                        makeFirstDropParams.amounts[i],
+                        firstDropData.root,
+                        firstDropData.proofs[i],
+                    );
 
                     await expect(claimTx).to.be.revertedWithCustomError(drop, 'MerkleRootWasUpdated');
                 });
@@ -136,37 +101,19 @@ export function shouldBehaveLikeCumulativeMerkleDropFor4WalletsWithBalances1234 
                         other: { secondDropData },
                     } = await loadFixture(deployContractsFixture);
 
-                    if (secondDropData.salts) {
-                        await drop.claim(
-                            secondDropData.salts[i],
-                            await secondDropData.wallets[i].getAddress(),
-                            makeSecondDropParams.amounts[i],
-                            secondDropData.root,
-                            secondDropData.proofs[findSortedIndex(secondDropData, i)],
-                        );
-                    } else {
-                        await drop.claim(
-                            await secondDropData.wallets[i].getAddress(),
-                            makeSecondDropParams.amounts[i],
-                            secondDropData.root,
-                            secondDropData.proofs[findSortedIndex(secondDropData, i)],
-                        );
-                    }
+                    await drop.claim(
+                        await secondDropData.wallets[i].getAddress(),
+                        makeSecondDropParams.amounts[i],
+                        secondDropData.root,
+                        secondDropData.proofs[i],
+                    );
 
-                    const claimTx2 = secondDropData.salts
-                        ? drop.claim(
-                            secondDropData.salts[i],
-                            await secondDropData.wallets[i].getAddress(),
-                            makeSecondDropParams.amounts[i],
-                            secondDropData.root,
-                            secondDropData.proofs[findSortedIndex(secondDropData, i)],
-                        )
-                        : drop.claim(
-                            await secondDropData.wallets[i].getAddress(),
-                            makeSecondDropParams.amounts[i],
-                            secondDropData.root,
-                            secondDropData.proofs[findSortedIndex(secondDropData, i)],
-                        );
+                    const claimTx2 = drop.claim(
+                        await secondDropData.wallets[i].getAddress(),
+                        makeSecondDropParams.amounts[i],
+                        secondDropData.root,
+                        secondDropData.proofs[i],
+                    );
 
                     await expect(claimTx2).to.be.revertedWithCustomError(drop, 'NothingToClaim');
                 });

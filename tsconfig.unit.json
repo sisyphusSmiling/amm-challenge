@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.test.json",
+  "compilerOptions": {
+    "types": ["node", "mocha", "chai"]
+  },
+  "ts-node": {
+    "transpileOnly": true
+  }
+}

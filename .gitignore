@@ -3,11 +3,11 @@ cache
 node_modules
 coverage
 coverage.json
+coverage-ts
 build
 dist
 .coverage_contracts
 .coverage_artifacts
 .idea
 .env
-drops
 deployments/**/solcInputs

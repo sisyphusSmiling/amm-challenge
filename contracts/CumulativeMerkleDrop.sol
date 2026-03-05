@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-pragma solidity 0.8.23;
+pragma solidity >=0.8.23 <0.9.0;
 
 import { Ownable2Step, Ownable } from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -50,10 +50,21 @@ contract CumulativeMerkleDrop is Ownable2Step, ICumulativeMerkleDrop {
     function setMerkleRoot(bytes32 merkleRoot_, uint256 newTotalDistributed) external override onlyOwner {
         if (merkleRoot_ == bytes32(0)) revert InvalidMerkleRoot();
         if (newTotalDistributed < totalDistributed) revert DistributionCannotDecrease();
+        uint256 delta;
+        unchecked { delta = newTotalDistributed - totalDistributed; }
         emit MerkleRootUpdated(merkleRoot, merkleRoot_, newTotalDistributed);
         merkleRoot = merkleRoot_;
         totalDistributed = newTotalDistributed;
+        _afterRootUpdate(delta);
     }
+
+    /**
+     * @notice Hook called after the merkle root is updated with the distribution delta.
+     * @dev Override in subcontracts to react to root updates (e.g., mint tokens, check invariants).
+     *      State is fully committed before this hook runs. No-op by default.
+     * @param delta The increase in totalDistributed from the previous root update.
+     */
+    function _afterRootUpdate(uint256 delta) internal virtual {} // solhint-disable-line no-empty-blocks
 
     /**
      * @notice Claims tokens for a given account using a Merkle proof

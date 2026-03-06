@@ -71,4 +71,11 @@ interface ICumulativeMerkleDrop {
         bytes32[] calldata merkleProof
     ) external;
 
+    /**
+     * @notice Returns the total amount of tokens claimed by an account so far.
+     * @param account The address to query.
+     * @return The cumulative amount claimed.
+     */
+    function cumulativeClaimed(address account) external view returns (uint256);
+
 }

@@ -1,11 +1,15 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { generateTreeJson, loadDistributionInput, TreeJson } from '../src/lib/tree';
+import { ValidationResult } from '../src/lib/validate';
+import { SignerConfig } from '../src/signing/types';
 
 export interface ChainConfig {
     chainId: number;
     rpcUrl: string;
     distributorAddress: string;
     tokenAddress: string;
+    signer?: SignerConfig;
 }
 
 export interface PipelineConfig {
@@ -19,6 +23,45 @@ export interface EpochMetadata {
     root: string;
     totalDistributed: string;
     leafCount: number;
+}
+
+/**
+ * Per-epoch signing artifact written alongside tree.json.
+ * Contains epoch metadata AND the unsigned calldata for setMerkleRoot().
+ * Read by validate.ts (crossCheckProposal) and propose.ts (future signing).
+ * calldata is '' until #73 fills it in.
+ */
+export interface ProposalJson {
+    epochId: string;
+    generatedAt: string;
+    root: string;
+    totalDistributed: string;
+    leafCount: number;
+    pipelineVersion: string;
+    chain: string;
+    chainId: number;
+    distributorAddress: string;
+    calldata: string;   // ABI-encoded setMerkleRoot(bytes32,uint256) — populated in #73
+}
+
+export class ConfigError extends Error {
+    constructor(msg: string) { super(msg); this.name = 'ConfigError'; }
+}
+
+/** Loads pipeline.config.json from cwd. Throws ConfigError on any problem. */
+export function loadConfig (): PipelineConfig {
+    const configPath = path.resolve(process.cwd(), 'pipeline.config.json');
+    if (!fs.existsSync(configPath)) {
+        throw new ConfigError('pipeline.config.json not found');
+    }
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as PipelineConfig;
+    if (typeof config.backingRatio !== 'number') {
+        throw new ConfigError('pipeline.config.json missing required field "backingRatio"');
+    }
+    if (typeof config.chains !== 'object' || config.chains === null || Array.isArray(config.chains)) {
+        throw new ConfigError('pipeline.config.json missing required field "chains"');
+    }
+    return config;
 }
 
 export const EPOCH_RE = /^epoch-(\d{2,})$/;
@@ -67,4 +110,53 @@ export function appendManifest (chainDir: string, entry: EpochMetadata): void {
     const existing = readManifest(chainDir);
     existing.push(entry);
     fs.writeFileSync(path.join(chainDir, MANIFEST_FILE), JSON.stringify(existing, null, 2));
+}
+
+/**
+ * Re-derives the Merkle tree from distribution.json and verifies it matches tree.json.
+ * Checks BOTH root and totalDistributed — catching both tree tampering and cumulative total drift.
+ * Distinct from validateTreeJson Rule 1 (internal tree.json consistency via its own proofs).
+ */
+export function crossCheckRoot (tree: TreeJson, distributionPath: string): ValidationResult {
+    const derived = generateTreeJson(loadDistributionInput(distributionPath));
+    const rootOk  = derived.root === tree.root;
+    const totalOk = derived.totalDistributed === tree.totalDistributed;
+    const passed  = rootOk && totalOk;
+    const issues: string[] = [];
+    if (!rootOk)  issues.push(`root: tree=${tree.root.slice(0,10)}… derived=${derived.root.slice(0,10)}…`);
+    if (!totalOk) issues.push(`totalDistributed: tree=${tree.totalDistributed} derived=${derived.totalDistributed}`);
+    return {
+        rule: 'distribution-cross-check', passed,
+        message: passed
+            ? `root and totalDistributed match (${tree.root.slice(0, 10)}…)`
+            : issues.join('; '),
+    };
+}
+
+/**
+ * Verifies proposal.json metadata fields are consistent with tree.json.
+ * In #73, this also ABI-decodes calldata to confirm root + totalDistributed match.
+ * Prevents blind signing: proposal.json must provably derive from this epoch's tree.
+ */
+export function crossCheckProposal (
+    tree: TreeJson,
+    proposal: ProposalJson,
+    epochId: string,
+): ValidationResult {
+    const fields: Array<[string, unknown, unknown]> = [
+        ['epochId',          proposal.epochId,          epochId],
+        ['root',             proposal.root,             tree.root],
+        ['totalDistributed', proposal.totalDistributed, tree.totalDistributed],
+        ['leafCount',        proposal.leafCount,        tree.leafCount],
+        ['generatedAt',      proposal.generatedAt,      tree.generatedAt],
+    ];
+    const mismatches = fields.filter(([, a, b]) => a !== b).map(([k]) => k);
+    // TODO (#73): ABI-decode proposal.calldata, verify root + totalDistributed params match
+    const passed = mismatches.length === 0;
+    return {
+        rule: 'proposal-consistency', passed,
+        message: passed
+            ? 'proposal.json consistent with tree.json'
+            : `proposal.json mismatch on: ${mismatches.join(', ')}`,
+    };
 }

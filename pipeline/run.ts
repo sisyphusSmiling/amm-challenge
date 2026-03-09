@@ -5,11 +5,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { generateTreeJson, loadDistributionInput, TreeJson } from '../src/lib/tree';
 import { validateTreeJson } from '../src/lib/validate';
+import { version as pipelineVersion } from '../package.json';
 import {
     EPOCH_RE, loadConfig, ConfigError, ProposalJson,
     readManifest, appendManifest, nextEpochId, previousEpochId, crossCheckRoot, crossCheckProposal,
 } from './lib';
-import { version as pipelineVersion } from '../package.json';
 
 function parseArgs (): { chain: string; epochId?: string; explicitPrevious?: string } {
     const args = process.argv.slice(2);

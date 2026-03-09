@@ -4,16 +4,14 @@ import { TreeJson } from '../src/lib/tree';
 import { validateTreeJson } from '../src/lib/validate';
 import {
     EPOCH_RE, loadConfig, ConfigError, crossCheckRoot, crossCheckProposal,
-    ProposalJson, readManifest,
+    ProposalJson,
 } from './lib';
-
-// readManifest imported per spec; available for future context use
 
 function parseArgs (): { chain: string; epochId: string; explicitPrevious?: string } {
     const args = process.argv.slice(2);
 
-    const chain = args[0] && !args[0].startsWith('--') ? args[0] : process.env['PIPELINE_CHAIN'];
-    const epochId = args[1] && !args[1].startsWith('--') ? args[1] : process.env['PIPELINE_EPOCH'];
+    const chain = args[0] && !args[0].startsWith('--') ? args[0] : process.env.PIPELINE_CHAIN;
+    const epochId = args[1] && !args[1].startsWith('--') ? args[1] : process.env.PIPELINE_EPOCH;
 
     if (!chain) {
         console.error('Usage: validate.ts <chain> <epoch-id> [--previous <epoch-id>]');
@@ -36,8 +34,8 @@ function parseArgs (): { chain: string; epochId: string; explicitPrevious?: stri
     const prevFlagIdx = args.indexOf('--previous');
     if (prevFlagIdx !== -1) {
         explicitPrevious = args[prevFlagIdx + 1];
-    } else if (process.env['PIPELINE_PREVIOUS_EPOCH']) {
-        explicitPrevious = process.env['PIPELINE_PREVIOUS_EPOCH'];
+    } else if (process.env.PIPELINE_PREVIOUS_EPOCH) {
+        explicitPrevious = process.env.PIPELINE_PREVIOUS_EPOCH;
     }
 
     if (explicitPrevious !== undefined && !EPOCH_RE.test(explicitPrevious)) {
@@ -59,7 +57,7 @@ async function main (): Promise<void> {
         process.exit(1);
     }
 
-    console.log(`\n=== Sway Distribution Pipeline: Validate ===`);
+    console.log('\n=== Sway Distribution Pipeline: Validate ===');
     console.log(`  chain:  ${chain}`);
     console.log(`  epoch:  ${epochId}`);
 
@@ -137,5 +135,4 @@ main().catch(e => {
     throw e;
 });
 
-// Suppress unused import warning — readManifest is imported per spec
-void readManifest;
+

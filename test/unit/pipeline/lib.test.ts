@@ -6,7 +6,9 @@ import {
     epochNum, formatEpochId, nextEpochId, previousEpochId,
     readManifest, appendManifest, EPOCH_RE,
     EpochMetadata,
+    ConfigError, loadConfig, crossCheckRoot, crossCheckProposal, ProposalJson,
 } from '../../../pipeline/lib';
+import { generateTreeJson, TreeJson } from '../../../src/lib/tree';
 
 const tmpDirs: string[] = [];
 
@@ -151,5 +153,210 @@ describe('Pipeline lib', () => {
             appendManifest(dir, makeEntry('epoch-01'));
             expect(nextEpochId(readManifest(dir))).to.equal('epoch-02');
         });
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Helpers shared by new test suites
+// ---------------------------------------------------------------------------
+
+const ADDR_A = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
+const ADDR_B = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+
+function makeDistribution (): [string, bigint][] {
+    return [
+        [ADDR_A, 100n],
+        [ADDR_B, 200n],
+    ];
+}
+
+function makeProposal (tree: TreeJson, epochId: string): ProposalJson {
+    return {
+        epochId,
+        generatedAt: tree.generatedAt,
+        root: tree.root,
+        totalDistributed: tree.totalDistributed,
+        leafCount: tree.leafCount,
+        pipelineVersion: '0.0.2',
+        chain: 'test',
+        chainId: 31337,
+        distributorAddress: ADDR_A,
+        calldata: '',
+    };
+}
+
+// ---------------------------------------------------------------------------
+// ConfigError
+// ---------------------------------------------------------------------------
+
+describe('ConfigError', () => {
+    it('is an instance of Error', () => {
+        const err = new ConfigError('something went wrong');
+        expect(err).to.be.instanceOf(Error);
+    });
+
+    it('has name === "ConfigError"', () => {
+        const err = new ConfigError('bad config');
+        expect(err.name).to.equal('ConfigError');
+    });
+
+    it('message equals constructor arg', () => {
+        const msg = 'pipeline.config.json not found';
+        const err = new ConfigError(msg);
+        expect(err.message).to.equal(msg);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// loadConfig
+// ---------------------------------------------------------------------------
+
+describe('loadConfig', () => {
+    let origCwd: string;
+    beforeEach(() => { origCwd = process.cwd(); });
+    afterEach(() => { process.chdir(origCwd); });
+
+    it('throws ConfigError when pipeline.config.json is missing', () => {
+        const dir = tempDir();
+        process.chdir(dir);
+        expect(() => loadConfig()).to.throw(ConfigError, 'pipeline.config.json not found');
+    });
+
+    it('throws ConfigError when backingRatio is missing', () => {
+        const dir = tempDir();
+        const cfg = {
+            chains: {
+                anvil: {
+                    chainId: 1,
+                    rpcUrl: 'http://localhost:8545',
+                    distributorAddress: '0x0000000000000000000000000000000000000000',
+                    tokenAddress: '0x0000000000000000000000000000000000000000',
+                },
+            },
+        };
+        fs.writeFileSync(path.join(dir, 'pipeline.config.json'), JSON.stringify(cfg));
+        process.chdir(dir);
+        expect(() => loadConfig()).to.throw(ConfigError, /backingRatio/);
+    });
+
+    it('throws ConfigError when chains is missing', () => {
+        const dir = tempDir();
+        const cfg = { backingRatio: 1.0 };
+        fs.writeFileSync(path.join(dir, 'pipeline.config.json'), JSON.stringify(cfg));
+        process.chdir(dir);
+        expect(() => loadConfig()).to.throw(ConfigError, /chains/);
+    });
+
+    it('throws ConfigError when chains is an array instead of object', () => {
+        const dir = tempDir();
+        const cfg = { backingRatio: 1.0, chains: [] };
+        fs.writeFileSync(path.join(dir, 'pipeline.config.json'), JSON.stringify(cfg));
+        process.chdir(dir);
+        expect(() => loadConfig()).to.throw(ConfigError, /chains/);
+    });
+
+    it('returns parsed config for a valid config file', () => {
+        const dir = tempDir();
+        const cfg = {
+            backingRatio: 1.5,
+            chains: {
+                anvil: {
+                    chainId: 31337,
+                    rpcUrl: 'http://localhost:8545',
+                    distributorAddress: '0x0000000000000000000000000000000000000000',
+                    tokenAddress: '0x0000000000000000000000000000000000000000',
+                },
+            },
+        };
+        fs.writeFileSync(path.join(dir, 'pipeline.config.json'), JSON.stringify(cfg));
+        process.chdir(dir);
+        const result = loadConfig();
+        expect(result.backingRatio).to.equal(1.5);
+        expect(Object.keys(result.chains)).to.include('anvil');
+    });
+});
+
+// ---------------------------------------------------------------------------
+// crossCheckRoot
+// ---------------------------------------------------------------------------
+
+describe('crossCheckRoot', () => {
+    it('passes when tree matches distribution', () => {
+        const dir = tempDir();
+        const values = makeDistribution();
+        const tree = generateTreeJson(values);
+        const distPath = path.join(dir, 'distribution.json');
+        const distData = values.map(([address, cumulativeAmount]) => ({
+            address,
+            cumulativeAmount: cumulativeAmount.toString(),
+        }));
+        fs.writeFileSync(distPath, JSON.stringify(distData));
+
+        const result = crossCheckRoot(tree, distPath);
+        expect(result.passed).to.be.true;
+        expect(result.rule).to.equal('distribution-cross-check');
+        expect(result.message).to.include(tree.root.slice(0, 10));
+    });
+
+    it('fails when cumulativeAmount is modified in distribution', () => {
+        const dir = tempDir();
+        const values = makeDistribution();
+        const tree = generateTreeJson(values);
+
+        // Write a tampered distribution with a different amount
+        const tamperedData = [
+            { address: ADDR_A, cumulativeAmount: '999' },
+            { address: ADDR_B, cumulativeAmount: '200' },
+        ];
+        const distPath = path.join(dir, 'distribution.json');
+        fs.writeFileSync(distPath, JSON.stringify(tamperedData));
+
+        const result = crossCheckRoot(tree, distPath);
+        expect(result.passed).to.be.false;
+        expect(result.message).to.include('root');
+        expect(result.message).to.include('totalDistributed');
+    });
+});
+
+// ---------------------------------------------------------------------------
+// crossCheckProposal
+// ---------------------------------------------------------------------------
+
+describe('crossCheckProposal', () => {
+    it('passes when all fields match', () => {
+        const tree = generateTreeJson(makeDistribution());
+        const epochId = 'epoch-01';
+        const proposal = makeProposal(tree, epochId);
+
+        const result = crossCheckProposal(tree, proposal, epochId);
+        expect(result.passed).to.be.true;
+        expect(result.rule).to.equal('proposal-consistency');
+        expect(result.message).to.include('proposal.json consistent');
+    });
+
+    it('fails when root mismatches', () => {
+        const tree = generateTreeJson(makeDistribution());
+        const epochId = 'epoch-01';
+        const proposal = makeProposal(tree, epochId);
+        proposal.root = '0xdeadbeef';
+
+        const result = crossCheckProposal(tree, proposal, epochId);
+        expect(result.passed).to.be.false;
+        expect(result.message).to.include('root');
+    });
+
+    it('fails and lists all mismatched fields when multiple fields differ', () => {
+        const tree = generateTreeJson(makeDistribution());
+        const epochId = 'epoch-01';
+        const proposal = makeProposal(tree, epochId);
+        proposal.root = '0xdeadbeef';
+        proposal.epochId = 'epoch-99';
+        proposal.leafCount = 999;
+
+        const result = crossCheckProposal(tree, proposal, epochId);
+        expect(result.passed).to.be.false;
+        expect(result.message).to.include('root');
+        expect(result.message).to.include('epochId');
+        expect(result.message).to.include('leafCount');
     });
 });

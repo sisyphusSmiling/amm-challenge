@@ -11,3 +11,4 @@ dist
 .idea
 .env
 deployments/**/solcInputs
+distributions/anvil/

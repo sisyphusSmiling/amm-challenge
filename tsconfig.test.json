@@ -6,6 +6,7 @@
   },
   "include": [
     "src/**/*",
+    "pipeline/**/*",
     "test/**/*",
     "deploy/**/*",
     "hardhat.config.ts"

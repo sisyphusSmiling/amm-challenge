@@ -12,9 +12,10 @@ describe('Tree Library', () => {
             const result = generateTreeJson(values);
 
             expect(result.format).to.equal('sway-merkle-tree-v1');
+            expect(result.generatedAt).to.match(/^\d{4}-\d{2}-\d{2}T/);
             expect(result.root).to.match(/^0x[0-9a-fA-F]{64}$/);
             expect(result.leafCount).to.equal(values.length);
-            expect(result.proofs).to.have.lengthOf(values.length);
+            expect(Object.keys(result.proofs)).to.have.lengthOf(values.length);
         });
 
         it('should compute correct totalDistributed', () => {
@@ -29,8 +30,8 @@ describe('Tree Library', () => {
             const values: [string, bigint][] = testWallets.map((w, i) => [w.address, testAmounts[i]]);
             const result = generateTreeJson(values);
 
-            for (const entry of result.proofs) {
-                expect(entry.address).to.match(/^0x[0-9a-fA-F]{40}$/);
+            for (const addr of Object.keys(result.proofs)) {
+                expect(addr).to.match(/^0x[0-9a-fA-F]{40}$/);
             }
         });
 
@@ -47,10 +48,17 @@ describe('Tree Library', () => {
             const values: [string, bigint][] = testWallets.map((w, i) => [w.address, testAmounts[i]]);
             const result = generateTreeJson(values);
 
-            for (const entry of result.proofs) {
+            for (const entry of Object.values(result.proofs)) {
                 expect(entry.proof).to.be.an('array');
                 expect(entry.cumulativeAmount).to.be.a('string');
+                expect(entry.leafIndex).to.be.a('number');
             }
+
+            const leafCount = result.leafCount;
+            const sortedIndices = Object.values(result.proofs)
+                .map(e => e.leafIndex)
+                .sort((a, b) => a - b);
+            expect(sortedIndices).to.deep.equal([...Array(leafCount).keys()]);
         });
 
         it('should throw on empty input', () => {
@@ -80,13 +88,19 @@ describe('Tree Library', () => {
             expect(() => generateTreeJson(values)).to.throw('Amount must be positive');
         });
 
+        it('should throw on amount exceeding uint256 max', () => {
+            const values: [string, bigint][] = [[testWallets[0].address, 2n ** 256n]];
+            expect(() => generateTreeJson(values)).to.throw('overflow');
+        });
+
         it('should handle single entry', () => {
             const values: [string, bigint][] = [[testWallets[0].address, testAmounts[0]]];
             const result = generateTreeJson(values);
 
             expect(result.leafCount).to.equal(1);
-            expect(result.proofs).to.have.lengthOf(1);
-            expect(result.proofs[0].proof).to.have.lengthOf(0);
+            expect(Object.keys(result.proofs)).to.have.lengthOf(1);
+            const firstEntry = Object.values(result.proofs)[0];
+            expect(firstEntry.proof).to.have.lengthOf(0);
         });
     });
 

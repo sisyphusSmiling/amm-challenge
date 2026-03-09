@@ -29,7 +29,7 @@ contract CumulativeMerkleDrop is Ownable2Step, ICumulativeMerkleDrop {
     uint256 public override totalDistributed;
     
     /// @notice Mapping of addresses to their cumulative claimed amounts
-    mapping(address => uint256) public cumulativeClaimed;
+    mapping(address => uint256) public override cumulativeClaimed;
 
     /**
      * @notice Constructs the CumulativeMerkleDrop contract
@@ -83,6 +83,8 @@ contract CumulativeMerkleDrop is Ownable2Step, ICumulativeMerkleDrop {
         if (merkleRoot != expectedMerkleRoot) revert MerkleRootWasUpdated();
 
         // Verify the merkle proof
+        // Leaf: keccak256(keccak256(abi.encode(account, cumulativeAmount)))
+        // Compatible with OZ StandardMerkleTree encoding ['address', 'uint256']
         bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(account, cumulativeAmount))));
         if (!_verifyAsm(merkleProof, expectedMerkleRoot, leaf)) revert InvalidProof();
 

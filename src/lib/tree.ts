@@ -3,18 +3,21 @@ import * as path from 'path';
 import { StandardMerkleTree } from '@openzeppelin/merkle-tree';
 import { getAddress, isAddress } from 'ethers';
 
+const MAX_UINT256 = 2n ** 256n - 1n;
+
 export interface ProofEntry {
-    address: string;
     cumulativeAmount: string;
     proof: string[];
+    leafIndex: number;
 }
 
 export interface TreeJson {
     format: 'sway-merkle-tree-v1';
+    generatedAt: string;           // ISO 8601 timestamp
     root: string;
     totalDistributed: string;
     leafCount: number;
-    proofs: ProofEntry[];
+    proofs: Record<string, ProofEntry>;  // key = checksummed address
 }
 
 export function generateTreeJson (values: [string, bigint][]): TreeJson {
@@ -23,6 +26,7 @@ export function generateTreeJson (values: [string, bigint][]): TreeJson {
     for (const [addr, amt] of values) {
         if (!isAddress(addr)) throw new Error(`Invalid address: ${addr}`);
         if (amt <= 0n) throw new Error(`Amount must be positive for ${addr}`);
+        if (amt > MAX_UINT256) throw new Error(`Amount overflow for ${addr}: exceeds uint256 max`);
         const normalized = getAddress(addr);
         if (seen.has(normalized)) throw new Error(`Duplicate address: ${normalized}`);
         seen.add(normalized);
@@ -30,16 +34,21 @@ export function generateTreeJson (values: [string, bigint][]): TreeJson {
 
     const tree = StandardMerkleTree.of(values, ['address', 'uint256']);
 
-    const proofs: ProofEntry[] = values.map((value, i) => ({
-        address: getAddress(value[0]),
-        cumulativeAmount: value[1].toString(),
-        proof: tree.getProof(i),
-    }));
+    const proofs: Record<string, ProofEntry> = {};
+    values.forEach((value, i) => {
+        const addr = getAddress(value[0]);
+        proofs[addr] = {
+            cumulativeAmount: value[1].toString(),
+            proof: tree.getProof(i),
+            leafIndex: i,
+        };
+    });
 
     const totalDistributed = values.reduce((sum, v) => sum + v[1], 0n);
 
     return {
         format: 'sway-merkle-tree-v1',
+        generatedAt: new Date().toISOString(),
         root: tree.root,
         totalDistributed: totalDistributed.toString(),
         leafCount: values.length,

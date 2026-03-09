@@ -44,6 +44,17 @@ export function shouldBehaveLikeCumulativeMerkleDropFor4WalletsWithBalances1234 
 
             const { token, drop } = await initContracts();
             const firstDropData = await makeFirstDrop(token, drop, wallets, makeFirstDropParams);
+
+            // Claim epoch 1 for all wallets so cumulativeClaimed is set before epoch 2
+            for (let i = 0; i < 4; i++) {
+                await drop.claim(
+                    await firstDropData.wallets[i].getAddress(),
+                    makeFirstDropParams.amounts[i],
+                    firstDropData.root,
+                    firstDropData.proofs[i],
+                );
+            }
+
             const secondDropData = await makeSecondDrop(token, drop, wallets, makeSecondDropParams);
 
             return {
@@ -69,7 +80,7 @@ export function shouldBehaveLikeCumulativeMerkleDropFor4WalletsWithBalances1234 
                         secondDropData.proofs[i],
                     );
 
-                    await expect(claimTx).to.emit(drop, 'Claimed').withArgs(walletAddress, makeSecondDropParams.amounts[i].toString());
+                    await expect(claimTx).to.emit(drop, 'Claimed').withArgs(walletAddress, (makeSecondDropParams.amounts[i] - makeFirstDropParams.amounts[i]).toString());
                 });
 
                 it('should fail to claim from the first drop', async function () {

@@ -53,8 +53,8 @@ export function shouldBehaveLikeMerkleDropFor4WalletsWithBalances1234 ({
                     const walletAddress = await params.wallets[i].getAddress();
 
                     await expect(
-                        await drop.claim(await params.wallets[i].getAddress(), i + 1, params.root, params.proofs[i]),
-                    ).to.emit(drop, 'Claimed').withArgs(walletAddress, `${i + 1}`);
+                        await drop.claim(await params.wallets[i].getAddress(), makeDropParams.amounts[i], params.root, params.proofs[i]),
+                    ).to.emit(drop, 'Claimed').withArgs(walletAddress, makeDropParams.amounts[i].toString());
                 });
 
                 it('should fail to claim second time', async function () {
@@ -63,10 +63,10 @@ export function shouldBehaveLikeMerkleDropFor4WalletsWithBalances1234 ({
                         other: { params },
                     } = await loadFixture(deployContractsFixture);
 
-                    await drop.claim(await params.wallets[i].getAddress(), i + 1, params.root, params.proofs[i]);
+                    await drop.claim(await params.wallets[i].getAddress(), makeDropParams.amounts[i], params.root, params.proofs[i]);
 
                     await expect(
-                        drop.claim(await params.wallets[i].getAddress(), i + 1, params.root, params.proofs[i]),
+                        drop.claim(await params.wallets[i].getAddress(), makeDropParams.amounts[i], params.root, params.proofs[i]),
                     ).to.be.revertedWithCustomError(drop, 'NothingToClaim');
                 });
             });

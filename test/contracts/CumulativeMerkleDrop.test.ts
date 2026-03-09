@@ -118,6 +118,28 @@ describe('CumulativeMerkleDrop', function () {
             await drop.setMerkleRoot(root3, 250n);
             expect(await drop.totalDistributed()).to.equal(250n);
         });
+
+        it('should reject re-claim after same-value root update (cumulativeClaimed not reset)', async function () {
+            const { accounts: { alice }, contracts: { token, drop } } = await loadFixture(deployContractsFixture);
+
+            const values: [string, bigint][] = [[alice.address, 100n]];
+            const tree = StandardMerkleTree.of(values, ['address', 'uint256']);
+            const root = tree.root;
+
+            await drop.setMerkleRoot(root, 100n);
+            await token.mint(drop, 100n);
+
+            // Alice claims
+            await drop.claim(alice.address, 100n, root, tree.getProof(0));
+
+            // Same-value root update (same root bytes, same totalDistributed — structural no-op)
+            await drop.setMerkleRoot(root, 100n);
+
+            // Alice tries to re-claim → NothingToClaim (cumulativeClaimed must NOT have been reset)
+            await expect(
+                drop.claim(alice.address, 100n, root, tree.getProof(0)),
+            ).to.be.revertedWithCustomError(drop, 'NothingToClaim');
+        });
     });
 
     describe('Ownable2Step', function () {
@@ -205,6 +227,7 @@ describe('CumulativeMerkleDrop', function () {
                 await expect(
                     drop.claim(walletAddresses[i], amounts[i], root, proofs[i]),
                 ).to.emit(drop, 'Claimed').withArgs(walletAddresses[i], amounts[i].toString());
+                expect(await drop.cumulativeClaimed(walletAddresses[i])).to.equal(amounts[i]);
             }
         });
 

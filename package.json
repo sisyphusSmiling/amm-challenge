@@ -59,9 +59,11 @@
     "lint:sol": "solhint --max-warnings 0 \"contracts/**/*.sol\"",
     "lint:sol:all": "solhint \"contracts/**/*.sol\"",
     "lint:sol:fix": "solhint --max-warnings 0 \"contracts/**/*.sol\" --fix",
+    "pipeline:generate": "ts-node --project tsconfig.pipeline.json pipeline/generate-tree.ts",
     "test": "hardhat test",
     "test:unit": "hardhat test test/unit/**/*.test.ts",
     "test:contracts": "hardhat test test/contracts/*.test.ts",
+    "test:integration": "hardhat test test/integration/*.test.ts",
     "test:coverage": "hardhat coverage",
     "test:unit:coverage": "TS_NODE_PROJECT=tsconfig.unit.json c8 --reporter=lcov --reporter=text --reports-dir=coverage-ts --src=src mocha --config .mocharc.unit.yml",
     "verify:contract": "hardhat verify-deployment --network"

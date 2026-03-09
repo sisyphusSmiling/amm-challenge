@@ -20,6 +20,11 @@ export interface TreeJson {
     proofs: Record<string, ProofEntry>;  // key = checksummed address
 }
 
+export interface DistributionEntry {
+    address: string;
+    cumulativeAmount: string;
+}
+
 export function generateTreeJson (values: [string, bigint][]): TreeJson {
     if (values.length === 0) throw new Error('Cannot generate tree from empty input');
     const seen = new Set<string>();
@@ -61,7 +66,7 @@ export function loadDistributionInput (filePath: string): [string, bigint][] {
     const content = fs.readFileSync(filePath, 'utf-8');
 
     if (ext === '.json') {
-        const data = JSON.parse(content) as Array<{ address: string; cumulativeAmount: string }>;
+        const data = JSON.parse(content) as DistributionEntry[];
         return data.map(entry => [entry.address, BigInt(entry.cumulativeAmount)]);
     }
 

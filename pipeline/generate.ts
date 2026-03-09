@@ -1,15 +1,17 @@
 #!/usr/bin/env ts-node
-// Usage: ts-node --project tsconfig.pipeline.json pipeline/generate-tree.ts <chain> <epoch-id|--next> [--previous <epoch-id>]
+// Usage: ts-node --project tsconfig.pipeline.json pipeline/generate.ts <chain> <epoch-id|--next> [--previous <epoch-id>]
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { generateTreeJson, loadDistributionInput } from '../src/lib/tree';
+import { generateTreeJson, loadDistributionInput, TreeJson } from '../src/lib/tree';
 import { validateTreeJson, ValidationResult } from '../src/lib/validate';
 import {
     PipelineConfig, EpochMetadata,
     EPOCH_RE, readManifest, appendManifest,
     nextEpochId, previousEpochId,
+    loadConfig, ConfigError, ProposalJson,
 } from './lib';
+import { version as pipelineVersion } from '../package.json';
 
 /**
  * Returns the epoch id to process.
@@ -31,7 +33,7 @@ function parseArgs (): { chain: string; epochId?: string; useNext: boolean; expl
 
     const chain = args[0] ?? process.env.PIPELINE_CHAIN;
     if (!chain) {
-        console.error('Usage: generate-tree.ts <chain> <epoch-id|--next> [--previous <epoch-id>]');
+        console.error('Usage: generate.ts <chain> <epoch-id|--next> [--previous <epoch-id>]');
         console.error('  Env vars: PIPELINE_CHAIN, PIPELINE_EPOCH, PIPELINE_NEXT=1, PIPELINE_PREVIOUS_EPOCH');
         process.exit(1);
     }
@@ -74,27 +76,9 @@ function parseArgs (): { chain: string; epochId?: string; useNext: boolean; expl
     return { chain, epochId, useNext, explicitPrevious };
 }
 
-function loadConfig (): PipelineConfig {
-    const configPath = path.resolve(process.cwd(), 'pipeline.config.json');
-    if (!fs.existsSync(configPath)) {
-        console.error('Error: pipeline.config.json not found');
-        process.exit(1);
-    }
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as PipelineConfig;
-    if (typeof config.backingRatio !== 'number') {
-        console.error('Error: pipeline.config.json missing required field "backingRatio"');
-        process.exit(1);
-    }
-    if (typeof config.chains !== 'object' || config.chains === null || Array.isArray(config.chains)) {
-        console.error('Error: pipeline.config.json missing required field "chains"');
-        process.exit(1);
-    }
-    return config;
-}
-
-function main (): void {
+async function main (): Promise<void> {
     const { chain, epochId: rawEpochId, useNext, explicitPrevious } = parseArgs();
-    const config = loadConfig();
+    const config: PipelineConfig = loadConfig();
 
     const chainConfig = config.chains[chain];
     if (!chainConfig) {
@@ -144,14 +128,14 @@ function main (): void {
     console.log(`  Total:  ${tree.totalDistributed}`);
     console.log(`  Leaves: ${tree.leafCount}`);
 
-    let previousTree: ReturnType<typeof generateTreeJson> | undefined;
+    let previousTree: TreeJson | undefined;
     if (prevEpoch) {
         const prevTreePath = path.join(chainDir, prevEpoch, 'tree.json');
         if (!fs.existsSync(prevTreePath)) {
             console.error(`Error: previous tree.json not found at ${prevTreePath}`);
             process.exit(1);
         }
-        previousTree = JSON.parse(fs.readFileSync(prevTreePath, 'utf-8')) as ReturnType<typeof generateTreeJson>;
+        previousTree = JSON.parse(fs.readFileSync(prevTreePath, 'utf-8')) as TreeJson;
     }
 
     console.log('\nValidating ...');
@@ -172,6 +156,17 @@ function main (): void {
     fs.writeFileSync(outputPath, JSON.stringify(tree, null, 2));
     console.log(`  Written to ${outputPath}`);
 
+    const proposal: ProposalJson = {
+        epochId, generatedAt: tree.generatedAt, root: tree.root,
+        totalDistributed: tree.totalDistributed, leafCount: tree.leafCount,
+        chain, chainId: chainConfig.chainId,
+        distributorAddress: chainConfig.distributorAddress,
+        calldata: '',  // TODO (#73): ABI-encode setMerkleRoot(root, totalDistributed)
+        pipelineVersion,
+    };
+    fs.writeFileSync(path.join(epochDir, 'proposal.json'), JSON.stringify(proposal, null, 2));
+    console.log(`  Proposal written to ${path.join(epochDir, 'proposal.json')}`);
+
     console.log('Updating manifest ...');
     appendManifest(chainDir, {
         epochId,
@@ -184,4 +179,7 @@ function main (): void {
     console.log('\nDone.\n');
 }
 
-main();
+main().catch(e => {
+    if (e instanceof ConfigError) { console.error(`Error: ${e.message}`); process.exit(1); }
+    throw e;
+});

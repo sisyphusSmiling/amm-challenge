@@ -5,13 +5,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { generateTreeJson, loadDistributionInput, TreeJson } from '../src/lib/tree';
 import { validateTreeJson, ValidationResult } from '../src/lib/validate';
+import { version as pipelineVersion } from '../package.json';
 import {
     PipelineConfig, EpochMetadata,
     EPOCH_RE, readManifest, appendManifest,
     nextEpochId, previousEpochId,
     loadConfig, ConfigError, ProposalJson,
 } from './lib';
-import { version as pipelineVersion } from '../package.json';
 
 /**
  * Returns the epoch id to process.

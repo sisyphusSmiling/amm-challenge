@@ -7,6 +7,8 @@ import {
     readManifest, appendManifest, EPOCH_RE,
     EpochMetadata,
     ConfigError, loadConfig, crossCheckRoot, crossCheckProposal, ProposalJson,
+    parseJsonFile, loadChainContext, loadPreviousTree, parsePreviousArg, parsePipelineArgs,
+    PipelineConfig, ChainConfig,
 } from '../../../pipeline/lib';
 import { generateTreeJson, TreeJson } from '../../../src/lib/tree';
 
@@ -408,5 +410,207 @@ describe('crossCheckProposal', () => {
         expect(result.passed).to.be.false;
         expect(result.message).to.include('root');
         expect(result.message).to.include('leafCount');
+    });
+});
+
+// ---------------------------------------------------------------------------
+// parseJsonFile
+// ---------------------------------------------------------------------------
+
+describe('parseJsonFile', () => {
+    it('parses valid JSON and returns typed object', () => {
+        const dir = tempDir();
+        const obj = { foo: 'bar', n: 42 };
+        const p = path.join(dir, 'test.json');
+        fs.writeFileSync(p, JSON.stringify(obj));
+        const result = parseJsonFile<typeof obj>(p, 'test.json');
+        expect(result).to.deep.equal(obj);
+    });
+
+    it('throws ConfigError for invalid JSON', () => {
+        const dir = tempDir();
+        const p = path.join(dir, 'bad.json');
+        fs.writeFileSync(p, '{ not valid json }');
+        expect(() => parseJsonFile(p, 'bad.json')).to.throw(ConfigError, /not valid JSON/);
+    });
+
+    it('propagates IO error (not ConfigError) for non-existent file', () => {
+        const p = path.join('/nonexistent-dir-sway-test', 'missing.json');
+        let thrown: unknown;
+        try { parseJsonFile(p, 'missing.json'); } catch (e) { thrown = e; }
+        expect(thrown).to.be.instanceOf(Error);
+        expect(thrown).not.to.be.instanceOf(ConfigError);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// loadChainContext
+// ---------------------------------------------------------------------------
+
+function makeConfig (chains: Record<string, ChainConfig>): PipelineConfig {
+    return { chains, backingRatio: 1.0 };
+}
+
+function makeChainConfig (): ChainConfig {
+    return {
+        chainId: 31337,
+        rpcUrl: 'http://localhost:8545',
+        distributorAddress: '0x0000000000000000000000000000000000000000',
+        tokenAddress: '0x0000000000000000000000000000000000000001',
+    };
+}
+
+describe('loadChainContext', () => {
+    let origCwd: string;
+    beforeEach(() => { origCwd = process.cwd(); });
+    afterEach(() => { process.chdir(origCwd); });
+
+    it('throws ConfigError listing available chains when chain is unknown', () => {
+        const config = makeConfig({ anvil: makeChainConfig(), mainnet: makeChainConfig() });
+        let err: unknown;
+        try { loadChainContext(config, 'missing'); } catch (e) { err = e; }
+        expect(err).to.be.instanceOf(ConfigError);
+        expect((err as Error).message).to.include('anvil');
+        expect((err as Error).message).to.include('mainnet');
+    });
+
+    it('returns chainConfig and chainDir for a valid chain', () => {
+        const dir = fs.realpathSync(tempDir());
+        process.chdir(dir);
+        const cc = makeChainConfig();
+        const config = makeConfig({ anvil: cc });
+        const { chainConfig, chainDir } = loadChainContext(config, 'anvil');
+        expect(chainConfig).to.equal(cc);
+        expect(chainDir).to.equal(path.resolve(dir, 'distributions', 'anvil'));
+    });
+});
+
+// ---------------------------------------------------------------------------
+// loadPreviousTree
+// ---------------------------------------------------------------------------
+
+describe('loadPreviousTree', () => {
+    it('returns undefined when prevEpoch is undefined', () => {
+        expect(loadPreviousTree('/any/dir', undefined)).to.be.undefined;
+    });
+
+    it('throws ConfigError when previous tree.json does not exist', () => {
+        const dir = tempDir();
+        expect(() => loadPreviousTree(dir, 'epoch-01'))
+            .to.throw(ConfigError, /previous tree\.json not found/);
+    });
+
+    it('returns parsed TreeJson when file exists', () => {
+        const dir = tempDir();
+        const epochDir = path.join(dir, 'epoch-01');
+        fs.mkdirSync(epochDir, { recursive: true });
+        const tree = generateTreeJson([[ADDR_A, 100n]]);
+        fs.writeFileSync(path.join(epochDir, 'tree.json'), JSON.stringify(tree, null, 2));
+        const result = loadPreviousTree(dir, 'epoch-01');
+        expect(result).to.exist;
+        expect(result!.root).to.equal(tree.root);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// parsePreviousArg
+// ---------------------------------------------------------------------------
+
+describe('parsePreviousArg', () => {
+    it('returns undefined when no flag and empty env', () => {
+        expect(parsePreviousArg([], {})).to.be.undefined;
+    });
+
+    it('returns epoch id from --previous flag', () => {
+        expect(parsePreviousArg(['--previous', 'epoch-01'], {})).to.equal('epoch-01');
+    });
+
+    it('throws ConfigError when --previous has no value and no env fallback', () => {
+        expect(() => parsePreviousArg(['--previous'], {}))
+            .to.throw(ConfigError, /--previous requires/);
+    });
+
+    it('throws ConfigError for invalid epoch format', () => {
+        expect(() => parsePreviousArg(['--previous', 'bad-epoch'], {}))
+            .to.throw(ConfigError, /invalid previous epoch id/);
+    });
+
+    it('falls back to PIPELINE_PREVIOUS_EPOCH env when no flag', () => {
+        expect(parsePreviousArg([], { PIPELINE_PREVIOUS_EPOCH: 'epoch-03' })).to.equal('epoch-03');
+    });
+
+    it('prefers --previous flag value over env', () => {
+        expect(parsePreviousArg(
+            ['--previous', 'epoch-02'],
+            { PIPELINE_PREVIOUS_EPOCH: 'epoch-01' },
+        )).to.equal('epoch-02');
+    });
+});
+
+// ---------------------------------------------------------------------------
+// parsePipelineArgs
+// ---------------------------------------------------------------------------
+
+describe('parsePipelineArgs', () => {
+    it('throws ConfigError (with usage string) when chain is missing', () => {
+        expect(() => parsePipelineArgs([], {}, { usage: 'test.ts <chain>' }))
+            .to.throw(ConfigError, /test\.ts <chain>/);
+    });
+
+    it('throws ConfigError when requireEpochId true and epochId missing', () => {
+        expect(() => parsePipelineArgs(
+            ['anvil'],
+            {},
+            { usage: 'test.ts <chain> <epoch-id>', requireEpochId: true },
+        )).to.throw(ConfigError, /epoch-id is required/);
+    });
+
+    it('reads argv[1] as epochId when epochIdFromArg is true', () => {
+        const result = parsePipelineArgs(
+            ['anvil', 'epoch-05'],
+            {},
+            { usage: 'test.ts <chain> <epoch-id>', requireEpochId: true, epochIdFromArg: true },
+        );
+        expect(result.epochId).to.equal('epoch-05');
+    });
+
+    it('reads PIPELINE_EPOCH from env when epochIdFromArg is false', () => {
+        const result = parsePipelineArgs(
+            ['anvil'],
+            { PIPELINE_EPOCH: 'epoch-07' },
+            { usage: 'test.ts <chain>' },
+        );
+        expect(result.epochId).to.equal('epoch-07');
+    });
+
+    it('returns correct chain, epochId, and explicitPrevious for valid args', () => {
+        const result = parsePipelineArgs(
+            ['anvil', 'epoch-02', '--previous', 'epoch-01'],
+            {},
+            { usage: 'test.ts <chain> <epoch-id>', requireEpochId: true, epochIdFromArg: true },
+        );
+        expect(result.chain).to.equal('anvil');
+        expect(result.epochId).to.equal('epoch-02');
+        expect(result.explicitPrevious).to.equal('epoch-01');
+    });
+
+    it('throws ConfigError for invalid epochId format', () => {
+        expect(() => parsePipelineArgs(
+            ['anvil', 'bad'],
+            {},
+            { usage: 'test.ts <chain> <epoch-id>', requireEpochId: true, epochIdFromArg: true },
+        )).to.throw(ConfigError, /invalid epoch-id/);
+    });
+
+    it('requireEpochId: true overload narrows epochId to string', () => {
+        // TypeScript compile-time check — at runtime epochId is a string
+        const result = parsePipelineArgs(
+            ['anvil', 'epoch-01'],
+            {},
+            { usage: 'test.ts <chain> <epoch-id>', requireEpochId: true, epochIdFromArg: true },
+        );
+        // If this compiled without `!`, the overload narrowed correctly
+        const id: string = result.epochId;
+        expect(id).to.equal('epoch-01');
     });
 });

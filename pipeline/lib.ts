@@ -45,7 +45,7 @@ export interface ProposalJson {
 }
 
 export class ConfigError extends Error {
-    constructor(msg: string) { super(msg); this.name = 'ConfigError'; }
+    constructor (msg: string) { super(msg); this.name = 'ConfigError'; }
 }
 
 /** Loads pipeline.config.json from cwd. Throws ConfigError on any problem. */
@@ -123,7 +123,7 @@ export function crossCheckRoot (tree: TreeJson, distributionPath: string): Valid
     const totalOk = derived.totalDistributed === tree.totalDistributed;
     const passed  = rootOk && totalOk;
     const issues: string[] = [];
-    if (!rootOk)  issues.push(`root: tree=${tree.root.slice(0,10)}… derived=${derived.root.slice(0,10)}…`);
+    if (!rootOk)  issues.push(`root: tree=${tree.root.slice(0, 10)}… derived=${derived.root.slice(0, 10)}…`);
     if (!totalOk) issues.push(`totalDistributed: tree=${tree.totalDistributed} derived=${derived.totalDistributed}`);
     return {
         rule: 'distribution-cross-check', passed,

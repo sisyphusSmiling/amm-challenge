@@ -71,6 +71,11 @@ async function main (): Promise<void> {
         process.exit(1);
     }
 
+    if (!chainConfig.distributorAddress) {
+        console.error(`Error: chain config '${chain}' is missing required field 'distributorAddress'`);
+        process.exit(1);
+    }
+
     const chainDir = path.resolve(process.cwd(), 'distributions', chain);
     const manifest = readManifest(chainDir);
     const epochId  = epochOverride ?? nextEpochId(manifest);
@@ -124,7 +129,15 @@ async function main (): Promise<void> {
             console.error(`Error: previous tree.json not found at ${prevTreePath}`);
             process.exit(1);
         }
-        previousTree = JSON.parse(fs.readFileSync(prevTreePath, 'utf-8')) as TreeJson;
+        try {
+            previousTree = JSON.parse(fs.readFileSync(prevTreePath, 'utf-8')) as TreeJson;
+        } catch (e) {
+            if (e instanceof SyntaxError) {
+                console.error(`Error: previous tree.json at ${prevTreePath} is not valid JSON`);
+                process.exit(1);
+            }
+            throw e;
+        }
     }
 
     console.log('\nValidating tree...');
@@ -140,12 +153,6 @@ async function main (): Promise<void> {
         process.exit(1);
     }
 
-    console.log('\nWriting artifacts...');
-    fs.mkdirSync(epochDir, { recursive: true });
-
-    fs.writeFileSync(treePath, JSON.stringify(tree, null, 2));
-    console.log(`  Written: ${treePath}`);
-
     const proposal: ProposalJson = {
         epochId, generatedAt: tree.generatedAt, root: tree.root,
         totalDistributed: tree.totalDistributed, leafCount: tree.leafCount,
@@ -155,17 +162,23 @@ async function main (): Promise<void> {
         pipelineVersion,
     };
 
+    const proposalCheck = crossCheckProposal(tree, proposal);
+    const proposalStatus = proposalCheck.passed ? 'PASS' : 'FAIL';
+    console.log(`\n  [${proposalStatus}] ${proposalCheck.rule}: ${proposalCheck.message}`);
+    if (!proposalCheck.passed) {
+        console.error('\nError: proposal consistency check failed — no files written.');
+        process.exit(1);
+    }
+
+    console.log('\nWriting artifacts...');
+    fs.mkdirSync(epochDir, { recursive: true });
+
+    fs.writeFileSync(treePath, JSON.stringify(tree, null, 2));
+    console.log(`  Written: ${treePath}`);
+
     const proposalPath = path.join(epochDir, 'proposal.json');
     fs.writeFileSync(proposalPath, JSON.stringify(proposal, null, 2));
     console.log(`  Written: ${proposalPath}`);
-
-    const proposalCheck = crossCheckProposal(tree, proposal, epochId);
-    const proposalStatus = proposalCheck.passed ? 'PASS' : 'FAIL';
-    console.log(`  [${proposalStatus}] ${proposalCheck.rule}: ${proposalCheck.message}`);
-    if (!proposalCheck.passed) {
-        console.error('\nProposal consistency check failed — manifest NOT updated.');
-        process.exit(1);
-    }
 
     appendManifest(chainDir, {
         epochId,

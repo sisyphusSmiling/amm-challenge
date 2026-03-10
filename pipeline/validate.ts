@@ -1,3 +1,4 @@
+#!/usr/bin/env ts-node
 import * as fs from 'fs';
 import * as path from 'path';
 import { TreeJson } from '../src/lib/tree';
@@ -10,8 +11,8 @@ import {
 function parseArgs (): { chain: string; epochId: string; explicitPrevious?: string } {
     const args = process.argv.slice(2);
 
-    const chain = args[0] && !args[0].startsWith('--') ? args[0] : process.env.PIPELINE_CHAIN;
-    const epochId = args[1] && !args[1].startsWith('--') ? args[1] : process.env.PIPELINE_EPOCH;
+    const chain = args[0] ?? process.env.PIPELINE_CHAIN;
+    const epochId = args[1] ?? process.env.PIPELINE_EPOCH;
 
     if (!chain) {
         console.error('Usage: validate.ts <chain> <epoch-id> [--previous <epoch-id>]');
@@ -49,7 +50,16 @@ function parseArgs (): { chain: string; epochId: string; explicitPrevious?: stri
 async function main (): Promise<void> {
     const { chain, epochId, explicitPrevious } = parseArgs();
 
-    const config = loadConfig();
+    let config;
+    try {
+        config = loadConfig();
+    } catch (e) {
+        if (e instanceof ConfigError) {
+            console.error('Error: ' + e.message);
+            process.exit(1);
+        }
+        throw e;
+    }
 
     if (!config.chains[chain]) {
         const available = Object.keys(config.chains).join(', ');
@@ -77,11 +87,52 @@ async function main (): Promise<void> {
         process.exit(1);
     }
 
-    const tree = JSON.parse(fs.readFileSync(treePath, 'utf-8')) as TreeJson;
+    let tree: TreeJson;
+    try {
+        tree = JSON.parse(fs.readFileSync(treePath, 'utf-8')) as TreeJson;
+    } catch (e) {
+        if (e instanceof SyntaxError) {
+            console.error(`Error: tree.json at ${treePath} is not valid JSON`);
+            process.exit(1);
+        }
+        throw e;
+    }
+    if (typeof tree.root !== 'string' || !tree.root) {
+        console.error('Error: tree.json is missing required field "root"');
+        process.exit(1);
+    }
+    if (tree.totalDistributed === undefined) {
+        console.error('Error: tree.json is missing required field "totalDistributed"');
+        process.exit(1);
+    }
+    if (typeof tree.leafCount !== 'number') {
+        console.error('Error: tree.json is missing required field "leafCount"');
+        process.exit(1);
+    }
 
     let proposal: ProposalJson | undefined;
     if (fs.existsSync(proposalPath)) {
-        proposal = JSON.parse(fs.readFileSync(proposalPath, 'utf-8')) as ProposalJson;
+        try {
+            proposal = JSON.parse(fs.readFileSync(proposalPath, 'utf-8')) as ProposalJson;
+        } catch (e) {
+            if (e instanceof SyntaxError) {
+                console.error(`Error: proposal.json at ${proposalPath} is not valid JSON`);
+                process.exit(1);
+            }
+            throw e;
+        }
+        if (typeof proposal.root !== 'string' || !proposal.root) {
+            console.error('Error: proposal.json is missing required field "root"');
+            process.exit(1);
+        }
+        if (typeof proposal.epochId !== 'string' || !proposal.epochId) {
+            console.error('Error: proposal.json is missing required field "epochId"');
+            process.exit(1);
+        }
+        if (proposal.totalDistributed === undefined) {
+            console.error('Error: proposal.json is missing required field "totalDistributed"');
+            process.exit(1);
+        }
     } else {
         console.log('  Warning: proposal.json not found — skipping proposal consistency check');
     }
@@ -94,7 +145,15 @@ async function main (): Promise<void> {
             console.error(`Error: previous tree.json not found at ${prevTreePath}`);
             process.exit(1);
         }
-        previousTree = JSON.parse(fs.readFileSync(prevTreePath, 'utf-8')) as TreeJson;
+        try {
+            previousTree = JSON.parse(fs.readFileSync(prevTreePath, 'utf-8')) as TreeJson;
+        } catch (e) {
+            if (e instanceof SyntaxError) {
+                console.error(`Error: previous tree.json at ${prevTreePath} is not valid JSON`);
+                process.exit(1);
+            }
+            throw e;
+        }
     }
 
     // Collect ALL results — never exit early on individual failures
@@ -105,7 +164,7 @@ async function main (): Promise<void> {
 
     // b. Cross-check proposal.json consistency
     if (proposal) {
-        results.push(crossCheckProposal(tree, proposal, epochId));
+        results.push(crossCheckProposal(tree, proposal));
     }
 
     // d. Full tree validation (includes cross-epoch monotonicity if previousTree provided)

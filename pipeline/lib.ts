@@ -167,3 +167,91 @@ export function crossCheckProposal (
             : `proposal.json mismatch on: ${mismatches.join(', ')}`,
     };
 }
+
+export function parseJsonFile<T> (filePath: string, label: string): T {
+    try {
+        return JSON.parse(fs.readFileSync(filePath, 'utf-8')) as T;
+    } catch (e) {
+        if (e instanceof SyntaxError) {
+            throw new ConfigError(`${label} at ${filePath} is not valid JSON`);
+        }
+        throw e;
+    }
+}
+
+export function loadChainContext (config: PipelineConfig, chain: string): {
+    chainConfig: ChainConfig;
+    chainDir: string;
+} {
+    const chainConfig = config.chains[chain];
+    if (!chainConfig) {
+        const available = Object.keys(config.chains).join(', ');
+        throw new ConfigError(`unknown chain '${chain}'. Available: ${available}`);
+    }
+    const chainDir = path.resolve(process.cwd(), 'distributions', chain);
+    return { chainConfig, chainDir };
+}
+
+export function loadPreviousTree (chainDir: string, prevEpoch: string | undefined): TreeJson | undefined {
+    if (!prevEpoch) return undefined;
+    const prevTreePath = path.join(chainDir, prevEpoch, 'tree.json');
+    if (!fs.existsSync(prevTreePath)) {
+        throw new ConfigError(`previous tree.json not found at ${prevTreePath}`);
+    }
+    return parseJsonFile<TreeJson>(prevTreePath, 'previous tree.json');
+}
+
+export function parsePreviousArg (
+    args: string[],
+    env: Record<string, string | undefined>,
+): string | undefined {
+    let value: string | undefined;
+    const idx = args.indexOf('--previous');
+    if (idx !== -1) {
+        value = args[idx + 1] ?? env.PIPELINE_PREVIOUS_EPOCH;
+        if (!value) throw new ConfigError('--previous requires an epoch id argument');
+    } else {
+        value = env.PIPELINE_PREVIOUS_EPOCH;
+    }
+    if (value !== undefined && !EPOCH_RE.test(value)) {
+        throw new ConfigError(`invalid previous epoch id '${value}' — must match epoch-NN (e.g. epoch-01)`);
+    }
+    return value;
+}
+
+export function parsePipelineArgs (
+    argv: string[],
+    env: Record<string, string | undefined>,
+    options: { usage: string; requireEpochId: true; epochIdFromArg?: boolean },
+): { chain: string; epochId: string; explicitPrevious: string | undefined };
+export function parsePipelineArgs (
+    argv: string[],
+    env: Record<string, string | undefined>,
+    options: { usage: string; requireEpochId?: false; epochIdFromArg?: boolean },
+): { chain: string; epochId: string | undefined; explicitPrevious: string | undefined };
+export function parsePipelineArgs (
+    argv: string[],
+    env: Record<string, string | undefined>,
+    options: { usage: string; requireEpochId?: boolean; epochIdFromArg?: boolean },
+): { chain: string; epochId: string | undefined; explicitPrevious: string | undefined } {
+    const chain = argv[0] ?? env.PIPELINE_CHAIN;
+    if (!chain) throw new ConfigError(`Usage: ${options.usage}`);
+
+    let epochId: string | undefined;
+    if (options.epochIdFromArg) {
+        epochId = argv[1] ?? env.PIPELINE_EPOCH;
+    } else {
+        epochId = env.PIPELINE_EPOCH;
+    }
+
+    if (options.requireEpochId && !epochId) {
+        throw new ConfigError(`epoch-id is required (argument or PIPELINE_EPOCH env)\nUsage: ${options.usage}`);
+    }
+    if (epochId !== undefined && !EPOCH_RE.test(epochId)) {
+        const label = options.epochIdFromArg ? 'epoch-id' : 'PIPELINE_EPOCH';
+        throw new ConfigError(`invalid ${label} '${epochId}' — must match epoch-NN (e.g. epoch-01)`);
+    }
+
+    const explicitPrevious = parsePreviousArg(argv, env);
+    return { chain, epochId, explicitPrevious };
+}

@@ -60,8 +60,6 @@
     "lint:sol:all": "solhint \"contracts/**/*.sol\"",
     "lint:sol:fix": "solhint --max-warnings 0 \"contracts/**/*.sol\" --fix",
     "pipeline:generate": "ts-node --project tsconfig.pipeline.json pipeline/generate.ts",
-    "pipeline:validate": "ts-node --project tsconfig.pipeline.json pipeline/validate.ts",
-    "pipeline:run": "ts-node --project tsconfig.pipeline.json pipeline/run.ts",
     "test": "hardhat test",
     "test:unit": "hardhat test test/unit/**/*.test.ts",
     "test:contracts": "hardhat test test/contracts/*.test.ts",

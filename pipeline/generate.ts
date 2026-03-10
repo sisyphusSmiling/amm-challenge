@@ -7,7 +7,7 @@ import { generateTreeJson, loadDistributionInput, TreeJson } from '../src/lib/tr
 import { validateTreeJson, ValidationResult } from '../src/lib/validate';
 import { version as pipelineVersion } from '../package.json';
 import {
-    PipelineConfig, EpochMetadata,
+    EpochMetadata,
     EPOCH_RE, readManifest, appendManifest,
     nextEpochId, previousEpochId,
     loadConfig, ConfigError, ProposalJson,
@@ -78,7 +78,7 @@ function parseArgs (): { chain: string; epochId?: string; useNext: boolean; expl
 
 async function main (): Promise<void> {
     const { chain, epochId: rawEpochId, useNext, explicitPrevious } = parseArgs();
-    const config: PipelineConfig = loadConfig();
+    const config = loadConfig();
 
     const chainConfig = config.chains[chain];
     if (!chainConfig) {
@@ -164,6 +164,9 @@ async function main (): Promise<void> {
         calldata: '',  // TODO (#73): ABI-encode setMerkleRoot(root, totalDistributed)
         pipelineVersion,
     };
+    if (!proposal.calldata) {
+        console.warn('Warning: calldata is empty — proposal.json written as incomplete artifact (calldata pending #73)');
+    }
     fs.writeFileSync(path.join(epochDir, 'proposal.json'), JSON.stringify(proposal, null, 2));
     console.log(`  Proposal written to ${path.join(epochDir, 'proposal.json')}`);
 

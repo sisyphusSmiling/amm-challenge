@@ -18,7 +18,7 @@ export type SignerConfig =
     | { type: 'turnkey-sync';  organizationId: string; privateKeyId: string; apiPublicKey: string }
     | { type: 'turnkey-async'; organizationId: string; privateKeyId: string; apiPublicKey: string };
 
-/** Stub — implementations added in signing follow-up PR. */
+/** @internal Not yet implemented — do not call in production. Throws unconditionally. @throws Error */
 export function resolveSignerFromConfig (_config: SignerConfig): ISigner {
     throw new Error('Signing not yet implemented. See src/signing/ in the next PR.');
 }

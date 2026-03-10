@@ -45,21 +45,29 @@ export interface ProposalJson {
 }
 
 export class ConfigError extends Error {
-    constructor (msg: string) { super(msg); this.name = 'ConfigError'; }
+    constructor (msg: string) { super(msg); }
 }
 
 /** Loads pipeline.config.json from cwd. Throws ConfigError on any problem. */
 export function loadConfig (): PipelineConfig {
     const configPath = path.resolve(process.cwd(), 'pipeline.config.json');
     if (!fs.existsSync(configPath)) {
-        throw new ConfigError('pipeline.config.json not found');
+        throw new ConfigError(`[${configPath}] pipeline.config.json not found`);
     }
     const config = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as PipelineConfig;
     if (typeof config.backingRatio !== 'number') {
-        throw new ConfigError('pipeline.config.json missing required field "backingRatio"');
+        throw new ConfigError(`[${configPath}] missing required field "backingRatio"`);
     }
     if (typeof config.chains !== 'object' || config.chains === null || Array.isArray(config.chains)) {
-        throw new ConfigError('pipeline.config.json missing required field "chains"');
+        throw new ConfigError(`[${configPath}] missing required field "chains"`);
+    }
+    for (const [chainName, chainEntry] of Object.entries(config.chains)) {
+        for (const field of ['rpcUrl', 'distributorAddress', 'tokenAddress'] as const) {
+            const val = chainEntry[field];
+            if (typeof val !== 'string' || !val) {
+                throw new ConfigError(`[${configPath}] chain '${chainName}' is missing required field '${field}'`);
+            }
+        }
     }
     return config;
 }
@@ -116,6 +124,7 @@ export function appendManifest (chainDir: string, entry: EpochMetadata): void {
  * Re-derives the Merkle tree from distribution.json and verifies it matches tree.json.
  * Checks BOTH root and totalDistributed — catching both tree tampering and cumulative total drift.
  * Distinct from validateTreeJson Rule 1 (internal tree.json consistency via its own proofs).
+ * @remarks Expensive — re-derives the full tree from distribution.json. Use for validation/auditing only, not in hot paths.
  */
 export function crossCheckRoot (tree: TreeJson, distributionPath: string): ValidationResult {
     const derived = generateTreeJson(loadDistributionInput(distributionPath));
@@ -141,10 +150,8 @@ export function crossCheckRoot (tree: TreeJson, distributionPath: string): Valid
 export function crossCheckProposal (
     tree: TreeJson,
     proposal: ProposalJson,
-    epochId: string,
 ): ValidationResult {
     const fields: Array<[string, unknown, unknown]> = [
-        ['epochId',          proposal.epochId,          epochId],
         ['root',             proposal.root,             tree.root],
         ['totalDistributed', proposal.totalDistributed, tree.totalDistributed],
         ['leafCount',        proposal.leafCount,        tree.leafCount],

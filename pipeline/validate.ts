@@ -4,74 +4,23 @@ import * as path from 'path';
 import { TreeJson } from '../src/lib/tree';
 import { validateTreeJson } from '../src/lib/validate';
 import {
-    EPOCH_RE, loadConfig, ConfigError, crossCheckRoot, crossCheckProposal,
-    ProposalJson,
+    loadConfig, ConfigError, crossCheckRoot, crossCheckProposal,
+    ProposalJson, parsePipelineArgs, loadChainContext, parseJsonFile, loadPreviousTree,
 } from './lib';
 
-function parseArgs (): { chain: string; epochId: string; explicitPrevious?: string } {
-    const args = process.argv.slice(2);
-
-    const chain = args[0] ?? process.env.PIPELINE_CHAIN;
-    const epochId = args[1] ?? process.env.PIPELINE_EPOCH;
-
-    if (!chain) {
-        console.error('Usage: validate.ts <chain> <epoch-id> [--previous <epoch-id>]');
-        process.exit(1);
-    }
-
-    if (!epochId) {
-        console.error('Error: epoch-id is required (argument or PIPELINE_EPOCH env)');
-        console.error('Usage: validate.ts <chain> <epoch-id> [--previous <epoch-id>]');
-        process.exit(1);
-    }
-
-    if (!EPOCH_RE.test(epochId)) {
-        console.error(`Error: invalid epoch-id '${epochId}'. Must match epoch-NN format`);
-        process.exit(1);
-    }
-
-    // Parse --previous flag
-    let explicitPrevious: string | undefined;
-    const prevFlagIdx = args.indexOf('--previous');
-    if (prevFlagIdx !== -1) {
-        explicitPrevious = args[prevFlagIdx + 1];
-    } else if (process.env.PIPELINE_PREVIOUS_EPOCH) {
-        explicitPrevious = process.env.PIPELINE_PREVIOUS_EPOCH;
-    }
-
-    if (explicitPrevious !== undefined && !EPOCH_RE.test(explicitPrevious)) {
-        console.error(`Error: invalid previous epoch-id '${explicitPrevious}'. Must match epoch-NN format`);
-        process.exit(1);
-    }
-
-    return { chain, epochId, explicitPrevious };
-}
-
 async function main (): Promise<void> {
-    const { chain, epochId, explicitPrevious } = parseArgs();
+    const { chain, epochId, explicitPrevious } = parsePipelineArgs(
+        process.argv.slice(2), process.env,
+        { usage: 'validate.ts <chain> <epoch-id> [--previous <epoch-id>]', requireEpochId: true, epochIdFromArg: true },
+    );
 
-    let config;
-    try {
-        config = loadConfig();
-    } catch (e) {
-        if (e instanceof ConfigError) {
-            console.error('Error: ' + e.message);
-            process.exit(1);
-        }
-        throw e;
-    }
-
-    if (!config.chains[chain]) {
-        const available = Object.keys(config.chains).join(', ');
-        console.error(`Error: unknown chain '${chain}'. Available: ${available}`);
-        process.exit(1);
-    }
+    const config = loadConfig();
+    const { chainDir } = loadChainContext(config, chain);
 
     console.log('\n=== Sway Distribution Pipeline: Validate ===');
     console.log(`  chain:  ${chain}`);
     console.log(`  epoch:  ${epochId}`);
 
-    const chainDir = path.resolve(process.cwd(), 'distributions', chain);
     const epochDir = path.join(chainDir, epochId);
     const treePath = path.join(epochDir, 'tree.json');
     const distPath = path.join(epochDir, 'distribution.json');
@@ -87,16 +36,7 @@ async function main (): Promise<void> {
         process.exit(1);
     }
 
-    let tree: TreeJson;
-    try {
-        tree = JSON.parse(fs.readFileSync(treePath, 'utf-8')) as TreeJson;
-    } catch (e) {
-        if (e instanceof SyntaxError) {
-            console.error(`Error: tree.json at ${treePath} is not valid JSON`);
-            process.exit(1);
-        }
-        throw e;
-    }
+    const tree = parseJsonFile<TreeJson>(treePath, 'tree.json');
     if (typeof tree.root !== 'string' || !tree.root) {
         console.error('Error: tree.json is missing required field "root"');
         process.exit(1);
@@ -112,15 +52,7 @@ async function main (): Promise<void> {
 
     let proposal: ProposalJson | undefined;
     if (fs.existsSync(proposalPath)) {
-        try {
-            proposal = JSON.parse(fs.readFileSync(proposalPath, 'utf-8')) as ProposalJson;
-        } catch (e) {
-            if (e instanceof SyntaxError) {
-                console.error(`Error: proposal.json at ${proposalPath} is not valid JSON`);
-                process.exit(1);
-            }
-            throw e;
-        }
+        proposal = parseJsonFile<ProposalJson>(proposalPath, 'proposal.json');
         if (typeof proposal.root !== 'string' || !proposal.root) {
             console.error('Error: proposal.json is missing required field "root"');
             process.exit(1);
@@ -137,24 +69,7 @@ async function main (): Promise<void> {
         console.log('  Warning: proposal.json not found — skipping proposal consistency check');
     }
 
-    // Load previous tree if requested
-    let previousTree: TreeJson | undefined;
-    if (explicitPrevious !== undefined) {
-        const prevTreePath = path.join(chainDir, explicitPrevious, 'tree.json');
-        if (!fs.existsSync(prevTreePath)) {
-            console.error(`Error: previous tree.json not found at ${prevTreePath}`);
-            process.exit(1);
-        }
-        try {
-            previousTree = JSON.parse(fs.readFileSync(prevTreePath, 'utf-8')) as TreeJson;
-        } catch (e) {
-            if (e instanceof SyntaxError) {
-                console.error(`Error: previous tree.json at ${prevTreePath} is not valid JSON`);
-                process.exit(1);
-            }
-            throw e;
-        }
-    }
+    const previousTree = loadPreviousTree(chainDir, explicitPrevious);
 
     // Collect ALL results — never exit early on individual failures
     const results = [];
@@ -193,5 +108,4 @@ main().catch(e => {
     if (e instanceof ConfigError) { console.error(`Error: ${e.message}`); process.exit(1); }
     throw e;
 });
-
 

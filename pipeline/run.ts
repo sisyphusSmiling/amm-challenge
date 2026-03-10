@@ -7,76 +7,20 @@ import { generateTreeJson, loadDistributionInput, TreeJson } from '../src/lib/tr
 import { validateTreeJson } from '../src/lib/validate';
 import { version as pipelineVersion } from '../package.json';
 import {
-    EPOCH_RE, loadConfig, ConfigError, ProposalJson,
+    loadConfig, ConfigError, ProposalJson,
     readManifest, appendManifest, nextEpochId, previousEpochId, crossCheckRoot, crossCheckProposal,
+    parsePipelineArgs, loadChainContext, loadPreviousTree,
 } from './lib';
 
-function parseArgs (): { chain: string; epochId?: string; explicitPrevious?: string } {
-    const args = process.argv.slice(2);
-
-    const chain = args[0] ?? process.env.PIPELINE_CHAIN;
-    if (!chain) {
-        console.error('Usage: run.ts <chain> [--previous <epoch-id>]');
-        console.error('  Env vars: PIPELINE_CHAIN, PIPELINE_EPOCH, PIPELINE_PREVIOUS_EPOCH');
-        process.exit(1);
-    }
-
-    const epochId = process.env.PIPELINE_EPOCH;
-    if (epochId !== undefined && !EPOCH_RE.test(epochId)) {
-        console.error(`Error: invalid PIPELINE_EPOCH '${epochId}' — must match epoch-NN (e.g. epoch-01)`);
-        process.exit(1);
-    }
-
-    let explicitPrevious: string | undefined;
-    const prevIdx = args.indexOf('--previous');
-    if (prevIdx !== -1) {
-        explicitPrevious = args[prevIdx + 1] ?? process.env.PIPELINE_PREVIOUS_EPOCH;
-        if (!explicitPrevious) {
-            console.error('--previous requires an epoch id argument');
-            process.exit(1);
-        }
-        if (!EPOCH_RE.test(explicitPrevious)) {
-            console.error(`Error: invalid previous epoch id '${explicitPrevious}' — must match epoch-NN`);
-            process.exit(1);
-        }
-    } else {
-        explicitPrevious = process.env.PIPELINE_PREVIOUS_EPOCH;
-        if (explicitPrevious !== undefined && !EPOCH_RE.test(explicitPrevious)) {
-            console.error(`Error: invalid PIPELINE_PREVIOUS_EPOCH '${explicitPrevious}' — must match epoch-NN`);
-            process.exit(1);
-        }
-    }
-
-    return { chain, epochId, explicitPrevious };
-}
-
 async function main (): Promise<void> {
-    const { chain, epochId: epochOverride, explicitPrevious } = parseArgs();
+    const { chain, epochId: epochOverride, explicitPrevious } = parsePipelineArgs(
+        process.argv.slice(2), process.env,
+        { usage: 'run.ts <chain> [--previous <epoch-id>]' },
+    );
 
-    let config;
-    try {
-        config = loadConfig();
-    } catch (e) {
-        if (e instanceof ConfigError) {
-            console.error('Error: ' + e.message);
-            process.exit(1);
-        }
-        throw e;
-    }
+    const config = loadConfig();
+    const { chainConfig, chainDir } = loadChainContext(config, chain);
 
-    const chainConfig = config.chains[chain];
-    if (!chainConfig) {
-        const available = Object.keys(config.chains).join(', ');
-        console.error(`Error: unknown chain '${chain}'. Available: ${available}`);
-        process.exit(1);
-    }
-
-    if (!chainConfig.distributorAddress) {
-        console.error(`Error: chain config '${chain}' is missing required field 'distributorAddress'`);
-        process.exit(1);
-    }
-
-    const chainDir = path.resolve(process.cwd(), 'distributions', chain);
     const manifest = readManifest(chainDir);
     const epochId  = epochOverride ?? nextEpochId(manifest);
     const prevEpoch = explicitPrevious ?? previousEpochId(manifest);
@@ -122,23 +66,7 @@ async function main (): Promise<void> {
         process.exit(1);
     }
 
-    let previousTree: TreeJson | undefined;
-    if (prevEpoch) {
-        const prevTreePath = path.join(chainDir, prevEpoch, 'tree.json');
-        if (!fs.existsSync(prevTreePath)) {
-            console.error(`Error: previous tree.json not found at ${prevTreePath}`);
-            process.exit(1);
-        }
-        try {
-            previousTree = JSON.parse(fs.readFileSync(prevTreePath, 'utf-8')) as TreeJson;
-        } catch (e) {
-            if (e instanceof SyntaxError) {
-                console.error(`Error: previous tree.json at ${prevTreePath} is not valid JSON`);
-                process.exit(1);
-            }
-            throw e;
-        }
-    }
+    const previousTree: TreeJson | undefined = loadPreviousTree(chainDir, prevEpoch);
 
     console.log('\nValidating tree...');
     const results = validateTreeJson(tree, previousTree);

@@ -7,91 +7,33 @@ import { generateTreeJson, loadDistributionInput, TreeJson } from '../src/lib/tr
 import { validateTreeJson, ValidationResult } from '../src/lib/validate';
 import { version as pipelineVersion } from '../package.json';
 import {
+    EPOCH_RE,
     EpochMetadata,
-    EPOCH_RE, readManifest, appendManifest,
+    readManifest, appendManifest,
     nextEpochId, previousEpochId,
     loadConfig, ConfigError, ProposalJson,
+    parsePipelineArgs, loadChainContext, loadPreviousTree,
 } from './lib';
 
-/**
- * Returns the epoch id to process.
- * When useNext=true: computes from manifest (pure, no I/O).
- * When useNext=false: returns rawEpochId (guaranteed non-undefined by parseArgs).
- */
-function resolveEpochId (useNext: boolean, rawEpochId: string | undefined, manifest: EpochMetadata[]): string {
-    if (useNext) return nextEpochId(manifest);
-    if (!rawEpochId) {
-        // Should never happen — parseArgs exits if !useNext && !rawEpochId
-        console.error('Internal error: epochId missing');
-        process.exit(1);
-    }
-    return rawEpochId;
-}
-
-function parseArgs (): { chain: string; epochId?: string; useNext: boolean; explicitPrevious?: string } {
-    const args = process.argv.slice(2);
-
-    const chain = args[0] ?? process.env.PIPELINE_CHAIN;
-    if (!chain) {
-        console.error('Usage: generate.ts <chain> <epoch-id|--next> [--previous <epoch-id>]');
-        console.error('  Env vars: PIPELINE_CHAIN, PIPELINE_EPOCH, PIPELINE_NEXT=1, PIPELINE_PREVIOUS_EPOCH');
-        process.exit(1);
-    }
-
-    const useNext = args.includes('--next') || process.env.PIPELINE_NEXT === '1';
-    let epochId: string | undefined;
-
-    if (!useNext) {
-        epochId = args[1] ?? process.env.PIPELINE_EPOCH;
-        if (!epochId) {
-            console.error('Error: epoch-id is required, or pass --next to auto-detect next epoch from manifest');
-            process.exit(1);
-        }
-        if (!EPOCH_RE.test(epochId)) {
-            console.error(`Error: invalid epoch id '${epochId}' — must match epoch-NN (e.g. epoch-01)`);
-            process.exit(1);
-        }
-    }
-
-    let explicitPrevious: string | undefined;
-    const prevIdx = args.indexOf('--previous');
-    if (prevIdx !== -1) {
-        explicitPrevious = args[prevIdx + 1] ?? process.env.PIPELINE_PREVIOUS_EPOCH;
-        if (!explicitPrevious) {
-            console.error('--previous requires an epoch id argument');
-            process.exit(1);
-        }
-        if (!EPOCH_RE.test(explicitPrevious)) {
-            console.error(`Error: invalid previous epoch id '${explicitPrevious}' — must match epoch-NN`);
-            process.exit(1);
-        }
-    } else {
-        explicitPrevious = process.env.PIPELINE_PREVIOUS_EPOCH;
-        if (explicitPrevious !== undefined && !EPOCH_RE.test(explicitPrevious)) {
-            console.error(`Error: invalid PIPELINE_PREVIOUS_EPOCH '${explicitPrevious}' — must match epoch-NN`);
-            process.exit(1);
-        }
-    }
-
-    return { chain, epochId, useNext, explicitPrevious };
-}
-
 async function main (): Promise<void> {
-    const { chain, epochId: rawEpochId, useNext, explicitPrevious } = parseArgs();
+    const argv = process.argv.slice(2);
+    const { chain, explicitPrevious } = parsePipelineArgs(argv, process.env, {
+        usage: 'generate.ts <chain> <epoch-id|--next> [--previous <epoch-id>]',
+    });
+
     const config = loadConfig();
+    const { chainConfig, chainDir } = loadChainContext(config, chain);
 
-    const chainConfig = config.chains[chain];
-    if (!chainConfig) {
-        const available = Object.keys(config.chains).join(', ');
-        console.error(`Error: unknown chain '${chain}'. Available: ${available}`);
-        process.exit(1);
+    const manifest: EpochMetadata[] = readManifest(chainDir);
+
+    const useNext = argv.includes('--next') || process.env.PIPELINE_NEXT === '1';
+    let rawEpochId: string | undefined;
+    if (!useNext) {
+        rawEpochId = (argv[1] !== '--next' ? argv[1] : undefined) ?? process.env.PIPELINE_EPOCH;
+        if (!rawEpochId) throw new ConfigError('epoch-id is required, or pass --next to auto-detect from manifest');
+        if (!EPOCH_RE.test(rawEpochId)) throw new ConfigError(`invalid epoch id '${rawEpochId}' — must match epoch-NN`);
     }
-
-    const chainDir = path.resolve(process.cwd(), 'distributions', chain);
-
-    // Read manifest once — passed to all functions that need it
-    const manifest  = readManifest(chainDir);
-    const epochId   = resolveEpochId(useNext, rawEpochId, manifest);
+    const epochId  = useNext ? nextEpochId(manifest) : rawEpochId!;
     const prevEpoch = explicitPrevious ?? previousEpochId(manifest);
 
     console.log('\n=== Sway Distribution Pipeline ===');
@@ -128,15 +70,7 @@ async function main (): Promise<void> {
     console.log(`  Total:  ${tree.totalDistributed}`);
     console.log(`  Leaves: ${tree.leafCount}`);
 
-    let previousTree: TreeJson | undefined;
-    if (prevEpoch) {
-        const prevTreePath = path.join(chainDir, prevEpoch, 'tree.json');
-        if (!fs.existsSync(prevTreePath)) {
-            console.error(`Error: previous tree.json not found at ${prevTreePath}`);
-            process.exit(1);
-        }
-        previousTree = JSON.parse(fs.readFileSync(prevTreePath, 'utf-8')) as TreeJson;
-    }
+    const previousTree: TreeJson | undefined = loadPreviousTree(chainDir, prevEpoch);
 
     console.log('\nValidating ...');
     const results: ValidationResult[] = validateTreeJson(tree, previousTree);

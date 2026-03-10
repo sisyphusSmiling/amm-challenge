@@ -195,9 +195,10 @@ describe('ConfigError', () => {
         expect(err).to.be.instanceOf(Error);
     });
 
-    it('has name === "ConfigError"', () => {
+    it('is distinguishable via instanceof', () => {
         const err = new ConfigError('bad config');
-        expect(err.name).to.equal('ConfigError');
+        expect(err).to.be.instanceOf(ConfigError);
+        expect(err).to.be.instanceOf(Error);
     });
 
     it('message equals constructor arg', () => {
@@ -253,6 +254,57 @@ describe('loadConfig', () => {
         fs.writeFileSync(path.join(dir, 'pipeline.config.json'), JSON.stringify(cfg));
         process.chdir(dir);
         expect(() => loadConfig()).to.throw(ConfigError, /chains/);
+    });
+
+    it('throws ConfigError when a chain entry is missing rpcUrl', () => {
+        const dir = tempDir();
+        const cfg = {
+            backingRatio: 1.0,
+            chains: {
+                anvil: {
+                    chainId: 31337,
+                    distributorAddress: '0x0000000000000000000000000000000000000000',
+                    tokenAddress: '0x0000000000000000000000000000000000000000',
+                },
+            },
+        };
+        fs.writeFileSync(path.join(dir, 'pipeline.config.json'), JSON.stringify(cfg));
+        process.chdir(dir);
+        expect(() => loadConfig()).to.throw(ConfigError, /rpcUrl/);
+    });
+
+    it('throws ConfigError when a chain entry is missing distributorAddress', () => {
+        const dir = tempDir();
+        const cfg = {
+            backingRatio: 1.0,
+            chains: {
+                anvil: {
+                    chainId: 31337,
+                    rpcUrl: 'http://localhost:8545',
+                    tokenAddress: '0x0000000000000000000000000000000000000000',
+                },
+            },
+        };
+        fs.writeFileSync(path.join(dir, 'pipeline.config.json'), JSON.stringify(cfg));
+        process.chdir(dir);
+        expect(() => loadConfig()).to.throw(ConfigError, /distributorAddress/);
+    });
+
+    it('throws ConfigError when a chain entry is missing tokenAddress', () => {
+        const dir = tempDir();
+        const cfg = {
+            backingRatio: 1.0,
+            chains: {
+                anvil: {
+                    chainId: 31337,
+                    rpcUrl: 'http://localhost:8545',
+                    distributorAddress: '0x0000000000000000000000000000000000000000',
+                },
+            },
+        };
+        fs.writeFileSync(path.join(dir, 'pipeline.config.json'), JSON.stringify(cfg));
+        process.chdir(dir);
+        expect(() => loadConfig()).to.throw(ConfigError, /tokenAddress/);
     });
 
     it('returns parsed config for a valid config file', () => {
@@ -328,7 +380,7 @@ describe('crossCheckProposal', () => {
         const epochId = 'epoch-01';
         const proposal = makeProposal(tree, epochId);
 
-        const result = crossCheckProposal(tree, proposal, epochId);
+        const result = crossCheckProposal(tree, proposal);
         expect(result.passed).to.be.true;
         expect(result.rule).to.equal('proposal-consistency');
         expect(result.message).to.include('proposal.json consistent');
@@ -340,7 +392,7 @@ describe('crossCheckProposal', () => {
         const proposal = makeProposal(tree, epochId);
         proposal.root = '0xdeadbeef';
 
-        const result = crossCheckProposal(tree, proposal, epochId);
+        const result = crossCheckProposal(tree, proposal);
         expect(result.passed).to.be.false;
         expect(result.message).to.include('root');
     });
@@ -350,13 +402,11 @@ describe('crossCheckProposal', () => {
         const epochId = 'epoch-01';
         const proposal = makeProposal(tree, epochId);
         proposal.root = '0xdeadbeef';
-        proposal.epochId = 'epoch-99';
         proposal.leafCount = 999;
 
-        const result = crossCheckProposal(tree, proposal, epochId);
+        const result = crossCheckProposal(tree, proposal);
         expect(result.passed).to.be.false;
         expect(result.message).to.include('root');
-        expect(result.message).to.include('epochId');
         expect(result.message).to.include('leafCount');
     });
 });

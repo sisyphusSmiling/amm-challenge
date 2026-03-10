@@ -1,4 +1,3 @@
-import '@nomicfoundation/hardhat-chai-matchers';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -164,8 +163,8 @@ describe('Pipeline CLI integration', function () {
         const validate = runCli('pipeline/validate.ts', [CHAIN, 'epoch-01'], projectDir);
         expect(validate.status).to.equal(1);
         expect(validate.stdout).to.include('[FAIL] distribution-cross-check');
-        // Message includes root and/or totalDistributed mismatch indicators
-        expect(validate.stdout).to.match(/root|totalDistributed/);
+        expect(validate.stdout).to.include('root');
+        expect(validate.stdout).to.include('totalDistributed');
     });
 
     // 4. validate — proposal-consistency fail
@@ -325,5 +324,49 @@ describe('Pipeline CLI integration', function () {
         expect(proposal.totalDistributed).to.equal(tree.totalDistributed);
         expect(proposal.leafCount).to.equal(tree.leafCount);
         expect(proposal.generatedAt).to.equal(tree.generatedAt);
+    });
+
+    // 12. validate — malformed tree.json
+    it('validate — malformed tree.json exits non-zero with Error in stderr', function () {
+        const epochDir = path.join(projectDir, 'distributions', CHAIN, 'epoch-01');
+        fs.mkdirSync(epochDir, { recursive: true });
+        fs.writeFileSync(path.join(epochDir, 'tree.json'), 'not valid json {{');
+        fs.writeFileSync(path.join(epochDir, 'distribution.json'), '[]');
+
+        const validate = runCli('pipeline/validate.ts', [CHAIN, 'epoch-01'], projectDir);
+        expect(validate.status).to.equal(1);
+        expect(validate.stderr).to.include('Error:');
+        expect(validate.stderr).to.not.match(/^\s+at \S+.*\(.*\)/m);
+    });
+
+    // 13. run — invalid chain name
+    it('run — invalid chain name exits non-zero with Error in stderr', function () {
+        const run = runCli('pipeline/run.ts', ['nonexistent-chain'], projectDir);
+        expect(run.status).to.equal(1);
+        expect(run.stderr).to.include('Error:');
+    });
+
+    // 14. run — missing distributorAddress in config
+    it('run — missing distributorAddress in config exits non-zero with Error in stderr', function () {
+        const badConfig = {
+            backingRatio: 1.0,
+            chains: {
+                [CHAIN]: {
+                    chainId: 31337,
+                    rpcUrl: 'http://localhost:8545',
+                    tokenAddress: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+                },
+            },
+        };
+        fs.writeFileSync(
+            path.join(projectDir, 'pipeline.config.json'),
+            JSON.stringify(badConfig, null, 2),
+        );
+        const epochDir = path.join(projectDir, 'distributions', CHAIN, 'epoch-01');
+        writeDistribution(epochDir);
+
+        const run = runCli('pipeline/run.ts', [CHAIN], projectDir);
+        expect(run.status).to.equal(1);
+        expect(run.stderr).to.include('Error:');
     });
 });

@@ -2,8 +2,8 @@ import '@nomicfoundation/hardhat-chai-matchers';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { expect } from 'chai';
 import { spawnSync } from 'child_process';
+import { expect } from 'chai';
 import { ProposalJson } from '../../pipeline/lib';
 import { TreeJson } from '../../src/lib/tree';
 
@@ -12,7 +12,7 @@ const CHAIN = 'testchain';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-function writePipelineConfig(dir: string, chain = CHAIN): void {
+function writePipelineConfig (dir: string, chain = CHAIN): void {
     const config = {
         backingRatio: 1.0,
         chains: {
@@ -27,18 +27,18 @@ function writePipelineConfig(dir: string, chain = CHAIN): void {
     fs.writeFileSync(path.join(dir, 'pipeline.config.json'), JSON.stringify(config, null, 2));
 }
 
-function writeDistribution(epochDir: string, amounts?: [string, string][]): void {
+function writeDistribution (epochDir: string, amounts?: [string, string][]): void {
     fs.mkdirSync(epochDir, { recursive: true });
     const dist = amounts
         ? amounts.map(([address, cumulativeAmount]) => ({ address, cumulativeAmount }))
         : [
-              { address: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266', cumulativeAmount: '1000' },
-              { address: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8', cumulativeAmount: '2000' },
-          ];
+            { address: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266', cumulativeAmount: '1000' },
+            { address: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8', cumulativeAmount: '2000' },
+        ];
     fs.writeFileSync(path.join(epochDir, 'distribution.json'), JSON.stringify(dist, null, 2));
 }
 
-function createProjectDir(): string {
+function createProjectDir (): string {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sway-pipe-'));
     for (const item of [
         'node_modules',
@@ -54,11 +54,11 @@ function createProjectDir(): string {
     return dir;
 }
 
-function runCli(
+function runCli (
     script: string,
     args: string[],
     cwd: string,
-    env?: NodeJS.ProcessEnv,
+    env?: Record<string, string | undefined>,
 ): { status: number | null; stdout: string; stderr: string } {
     const result = spawnSync(
         'npx',
